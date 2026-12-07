@@ -24,6 +24,9 @@ pip install git+https://github.com/chansigit/carmel
 
 ## pbmc3k
 
+Tutorial: [tutorials/pbmc3k.ipynb](tutorials/pbmc3k.ipynb), the classic scanpy / Seurat pbmc3k walkthrough (QC,
+normalisation, PCA, graph, UMAP, Leiden, marker genes, annotation of the nine cell types) with carmel.
+
 ```python
 import carmel as cm
 
