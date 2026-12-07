@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "carmel"
+version = "0.0.1"
+description = "A minimal scanpy-like single-cell toolkit on AnnData, built on the eca-* engines"
+requires-python = ">=3.11"
+dependencies = ["scanpy", "eca-pca", "eca-neighbors", "eca-umap", "eca-leiden", "eca-deg"]
+
+[tool.setuptools]
+packages = ["carmel"]

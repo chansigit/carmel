@@ -1,0 +1,7 @@
+data/
+*.h5ad
+.pylib/
+constraints.txt
+__pycache__/
+.ruff_cache/
+*.egg-info/
