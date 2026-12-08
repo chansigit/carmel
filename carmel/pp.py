@@ -1,22 +1,641 @@
 """Preprocessing.
 
-``pca`` and ``neighbors`` run on the eca engines. QC, normalisation and HVG selection are scanpy's, re-exported
-unchanged (``filter_cells``, ``filter_genes``, ``calculate_qc_metrics``, ``normalize_total``, ``log1p``,
-``highly_variable_genes``; see their scanpy docstrings).
+QC, filtering, normalisation, log1p and HVG selection run on carmel's C kernels (``_pp.h``) and give scanpy's
+results bit for bit: the same obs / var / uns entries, the same matrices, the same floating-point values. Each sum
+is taken in the order and precision scanpy's code takes it, and elementwise maths (log1p, expm1) is numpy's,
+spread over threads. Inputs the kernels do not take (dense or CSC matrices, backed or view AnnData, options such as
+``exclude_highly_expressed``, ``batch_key`` or ``flavor="seurat_v3"``) go to scanpy unchanged.
+
+``pca`` and ``neighbors`` run on the eca engines.
 """
 
-import numpy as np
-import scipy.sparse as sp
-from scanpy.pp import (  # noqa: F401
-    calculate_qc_metrics,
-    filter_cells,
-    filter_genes,
-    highly_variable_genes,
-    log1p,
-    normalize_total,
-)
+import warnings
+from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
+import pandas as pd
+import scipy.sparse as sp
+from anndata import AnnData
+from scanpy import logging as logg
+from scanpy import pp as _sc
+
+from . import _core
 from ._util import threads
+
+
+def _csr(m, any_dtype=False):
+    """(indptr as int64, indices, data) of a scipy CSR matrix the kernels take, else None.
+
+    Taken: int32 or int64 indices, and data of a dtype in ``_core.KINDS`` (float32, float64, int32, int64), or any
+    dtype with ``any_dtype`` (for copying rows and columns).
+    """
+    if not (sp.issparse(m) and m.format == "csr" and m.indices.dtype in (np.int32, np.int64)):
+        return None
+    if not any_dtype and m.data.dtype not in _core.KINDS:
+        return None
+    return (
+        np.ascontiguousarray(m.indptr, np.int64),
+        np.ascontiguousarray(m.indices),
+        np.ascontiguousarray(m.data),
+    )
+
+
+def _rep(adata, layer):
+    """adata.layers[layer], or adata.X for None."""
+    return adata.X if layer is None else adata.layers[layer]
+
+
+def _map(f, n, nt):
+    """f(a, b) over consecutive pieces [a, b) of range(n), on nt threads (numpy's ufuncs release the GIL)."""
+    b = np.linspace(0, n, 4 * nt + 1).astype(np.int64)
+    with ThreadPoolExecutor(nt) as ex:
+        list(ex.map(f, b[:-1], b[1:]))
+
+
+def _rows(c, n_cols, nt, *, npos=False, dsum=False, psum=False, mask=None):
+    """Per-row statistics of the CSR c (from ``_csr``) by ``_core.rows``.
+
+    Returns a dict with the requested entries: ``npos`` (entries > 0, int64), ``dsum`` (sum in double, stored order),
+    ``psum`` (scipy's ``sum(axis=1)``), ``msum`` (scipy's ``x[:, mask].sum(axis=1)``, when ``mask`` is given).
+    """
+    n, k = len(c[0]) - 1, _core.KINDS[c[2].dtype]
+    out = {
+        "npos": np.empty(n, np.int64) if npos else None,
+        "dsum": np.empty(n) if dsum else None,
+        "psum": np.empty(n, _core.SUM_DTYPE[k]) if psum else None,
+        "msum": None if mask is None else np.empty(n, _core.SUM_DTYPE[k]),
+    }
+    m = None if mask is None else np.ascontiguousarray(mask, np.uint8)
+    _core.rows(*c, n_cols, m, out["npos"], None, out["dsum"], out["psum"], out["msum"], nt)
+    return out
+
+
+def _cols(c, n_cols, nt):
+    """Per gene: (entries > 0, entries != 0, entries, cumulative entries); None when c is not canonical."""
+    r = _core.cols_count(*c, n_cols, nt)
+    if r is None:
+        return None
+    cw = np.zeros(n_cols + 1, np.int64)
+    np.cumsum(r[2], out=cw[1:])
+    return (*r, cw)
+
+
+def _subset(adata, nt, *, obs=None, var=None):
+    """``adata._inplace_subset_obs(obs)`` or ``adata._inplace_subset_var(var)`` (boolean masks), with X and the CSR
+    layers cut by the C kernel and the rest (obs, var, obsm, varm, obsp, uns, raw, other layers) by anndata."""
+    rows = None if obs is None else np.flatnonzero(obs)
+    gid = None
+    if var is not None:
+        keep = np.flatnonzero(var)
+        gid = np.full(adata.n_vars, -1, np.int64)
+        gid[keep] = np.arange(len(keep))
+    if adata.is_view:  # anndata makes the view actual anyway
+        big = {}
+    else:
+        big = {k: m for k, m in [(None, adata.X), *adata.layers.items()] if _csr(m, True) is not None}
+    order = list(adata.layers.keys())
+    for k in big:
+        if k is None:
+            adata.X = None
+        else:
+            del adata.layers[k]
+    if obs is not None:
+        adata._inplace_subset_obs(obs)
+    else:
+        adata._inplace_subset_var(var)
+    for k, m in big.items():
+        op, oi, ox = _core.take(*_csr(m, True), rows, gid, nt)
+        big[k] = type(m)((ox, oi, op), shape=adata.shape)
+    if None in big:
+        adata.X = big[None]
+    for k in order:  # back in their order
+        adata.layers[k] = big[k] if k in big else adata.layers.pop(k)
+
+
+def _one_option(what, options):
+    """scanpy's check that exactly one threshold is given; what: "genes" or "cells"."""
+    if sum(o is not None for o in options) != 1:
+        raise ValueError(
+            f"Only provide one of the optional parameters `min_counts`, `min_{what}`, `max_counts`, `max_{what}` "
+            "per call."
+        )
+
+
+def filter_cells(
+    data,
+    *,
+    min_counts=None,
+    min_genes=None,
+    max_counts=None,
+    max_genes=None,
+    inplace=True,
+    copy=False,
+    num_threads=None,
+):
+    """Remove cells with too few or too many expressed genes or counts: scanpy's ``pp.filter_cells``.
+
+    Exactly one of the four thresholds must be given. A cell's genes are its entries > 0; its counts are the sum of
+    its row, taken as scipy's ``sum(axis=1)`` takes it (numpy's ``add.reduceat``), so ``n_counts`` and the cells
+    kept match scanpy bit for bit.
+
+    Parameters
+    ----------
+    data : AnnData
+        Cells x genes, X a scipy CSR matrix (float32, float64, int32 or int64). Anything else (a dense or CSC X, a
+        view, backed mode, a bare matrix) goes to scanpy.
+    min_counts, min_genes, max_counts, max_genes : int or None
+        Keep the cells with at least / at most this many counts or genes.
+    inplace : bool, default True
+        True subsets ``data`` and records the number; False returns ``(cell_subset, number_per_cell)`` and leaves
+        ``data`` unchanged.
+    copy : bool, default False
+        Deprecated in scanpy; given to scanpy.
+    num_threads : int or None
+        Threads; None uses every CPU of the affinity mask. Results do not depend on it.
+
+    Returns
+    -------
+    None, or with ``inplace=False`` the boolean mask of the cells kept and the number per cell (int64 genes, or the
+    counts in scipy's sum dtype). With ``inplace=True``, writes ``obs["n_genes"]`` (gene thresholds) or
+    ``obs["n_counts"]`` (count thresholds) and keeps the cells that pass, in every slot (X, layers, obs, obsm, obsp,
+    raw). X and the CSR layers are cut by carmel's kernel, the rest by anndata.
+    """
+    c = (
+        _csr(data.X)
+        if isinstance(data, AnnData) and not copy and not data.is_view and not data.isbacked
+        else None
+    )
+    if c is None:
+        return _sc.filter_cells(
+            data,
+            min_counts=min_counts,
+            min_genes=min_genes,
+            max_counts=max_counts,
+            max_genes=max_genes,
+            inplace=inplace,
+            copy=copy,
+        )
+    _one_option("genes", [min_counts, min_genes, max_counts, max_genes])
+    nt = threads(num_threads)
+    genes = min_genes is not None or max_genes is not None
+    r = _rows(c, data.n_vars, nt, npos=genes, psum=not genes)
+    number = r["npos"] if genes else r["psum"]
+    lo, hi = (min_genes, max_genes) if genes else (min_counts, max_counts)
+    keep = number >= lo if lo is not None else number <= hi
+    if (s := int((~keep).sum())) > 0:
+        what = f"{lo if lo is not None else hi} {'genes expressed' if genes else 'counts'}"
+        logg.info(f"filtered out {s} cells that have {'less than' if lo is not None else 'more than'} {what}")
+    if not inplace:
+        return keep, number
+    data.obs["n_genes" if genes else "n_counts"] = number
+    _subset(data, nt, obs=keep)
+    return None
+
+
+def filter_genes(
+    data,
+    *,
+    min_counts=None,
+    min_cells=None,
+    max_counts=None,
+    max_cells=None,
+    inplace=True,
+    copy=False,
+    num_threads=None,
+):
+    """Remove genes expressed in too few or too many cells, or with too few or too many counts: scanpy's
+    ``pp.filter_genes``.
+
+    Exactly one of the four thresholds must be given. A gene's cells are its entries > 0; its counts are the sum of
+    its column, taken as scipy's ``sum(axis=0)`` takes it (in the data's dtype, cell by cell in order), so
+    ``n_counts`` and the genes kept match scanpy bit for bit.
+
+    Parameters
+    ----------
+    data : AnnData
+        Cells x genes, X a scipy CSR matrix (float32, float64, int32 or int64) with canonical indices (sorted, no
+        duplicates). Anything else goes to scanpy.
+    min_counts, min_cells, max_counts, max_cells : int or None
+        Keep the genes with at least / at most this many counts or cells.
+    inplace : bool, default True
+        True subsets ``data`` and records the number; False returns ``(gene_subset, number_per_gene)``.
+    copy : bool, default False
+        Deprecated in scanpy; given to scanpy.
+    num_threads : int or None
+        Threads; None uses every CPU of the affinity mask. Results do not depend on it.
+
+    Returns
+    -------
+    None, or with ``inplace=False`` the boolean mask of the genes kept and the number per gene. With
+    ``inplace=True``, writes ``var["n_cells"]`` (int64) or ``var["n_counts"]`` and keeps the genes that pass in X,
+    layers, var, varm and varp (raw is left whole, as in scanpy). X and the CSR layers are cut by carmel's kernel.
+    """
+    c = (
+        _csr(data.X)
+        if isinstance(data, AnnData) and not copy and not data.is_view and not data.isbacked
+        else None
+    )
+    cells = min_cells is not None or max_cells is not None
+    cols = None if c is None else _cols(c, data.n_vars, threads(num_threads))
+    if cols is None:
+        return _sc.filter_genes(
+            data,
+            min_counts=min_counts,
+            min_cells=min_cells,
+            max_counts=max_counts,
+            max_cells=max_cells,
+            inplace=inplace,
+            copy=copy,
+        )
+    _one_option("cells", [min_counts, min_cells, max_counts, max_cells])
+    nt = threads(num_threads)
+    number = cols[0] if cells else _core.cols_sum(*c, data.n_vars, cols[3], nt)
+    lo, hi = (min_cells, max_cells) if cells else (min_counts, max_counts)
+    keep = number >= lo if lo is not None else number <= hi
+    if (s := int((~keep).sum())) > 0:
+        what = f"{lo if lo is not None else hi} {'cells' if cells else 'counts'}"
+        logg.info(
+            f"filtered out {s} genes that are detected {'in less than' if lo is not None else 'in more than'} {what}"
+        )
+    if not inplace:
+        return keep, number
+    data.var["n_cells" if cells else "n_counts"] = number
+    _subset(data, nt, var=keep)
+    return None
+
+
+def calculate_qc_metrics(
+    adata,
+    *,
+    expr_type="counts",
+    var_type="genes",
+    qc_vars=(),
+    percent_top=(50, 100, 200, 500),
+    layer=None,
+    use_raw=False,
+    inplace=False,
+    log1p=True,
+    parallel=None,
+    num_threads=None,
+):
+    """Per-cell and per-gene QC metrics: scanpy's ``pp.calculate_qc_metrics``, same columns, same values.
+
+    As in scanpy, explicit zeros are first removed from the matrix (in place). The sums are taken as scipy takes
+    them (per cell: numpy's ``add.reduceat``; per gene: in the data's dtype, cell by cell), so every column matches
+    scanpy bit for bit. ``percent_top`` is computed by scanpy's own numba kernel.
+
+    Parameters
+    ----------
+    adata : AnnData
+        Cells x genes; the matrix (X or ``layers[layer]``) a scipy CSR matrix (float32, float64, int32 or int64)
+        with canonical indices. Anything else, and ``use_raw=True``, goes to scanpy.
+    expr_type, var_type : str, default "counts", "genes"
+        Names used in the column names, as in scanpy.
+    qc_vars : str or sequence of str
+        Boolean columns of ``adata.var`` (e.g. "mt") for which the counts in those genes are reported.
+    percent_top : sequence of int or None, default (50, 100, 200, 500)
+        For each n, the percentage of a cell's counts in its n most expressed genes. None skips it.
+    layer : str or None
+        Layer to use instead of X.
+    use_raw : bool, default False
+        True goes to scanpy (``adata.raw``).
+    inplace : bool, default False
+        True writes the columns into ``adata.obs`` and ``adata.var``; False returns them.
+    log1p : bool, default True
+        Also report log1p of the counts and totals.
+    parallel : None
+        Deprecated in scanpy; given to scanpy.
+    num_threads : int or None
+        Threads; None uses every CPU of the affinity mask. Results do not depend on it.
+
+    Returns
+    -------
+    None with ``inplace=True``; otherwise ``(obs_metrics, var_metrics)`` DataFrames. obs: ``n_genes_by_counts``,
+    ``total_counts``, ``pct_counts_in_top_{n}_genes``, ``total_counts_{qc_var}``, ``pct_counts_{qc_var}`` (and log1p
+    columns). var: ``n_cells_by_counts``, ``mean_counts``, ``pct_dropout_by_counts``, ``total_counts`` (and log1p
+    columns).
+    """
+    x = None if use_raw or parallel is not None or adata.is_view else _rep(adata, layer)
+    qc_vars = [qc_vars] if isinstance(qc_vars, str) else list(qc_vars)
+    masks = [adata.var[q].to_numpy() for q in qc_vars]
+    c = None if x is None or any(m.dtype != bool for m in masks) else _csr(x)
+    nt = threads(num_threads)
+    cols = None if c is None else _cols(c, adata.n_vars, nt)
+    if cols is not None and cols[1].sum() < len(c[1]):  # explicit zeros: scanpy removes them first
+        x.eliminate_zeros()
+        c = _csr(x)
+        cols = _cols(c, adata.n_vars, nt)
+    if cols is None:
+        return _sc.calculate_qc_metrics(
+            adata,
+            expr_type=expr_type,
+            var_type=var_type,
+            qc_vars=qc_vars,
+            percent_top=percent_top,
+            layer=layer,
+            use_raw=use_raw,
+            inplace=inplace,
+            log1p=log1p,
+            parallel=parallel,
+        )
+    n_cells, cw = cols[1], cols[3]
+
+    obs = pd.DataFrame(index=adata.obs_names)
+    obs[f"n_{var_type}_by_{expr_type}"] = np.diff(x.indptr)  # scipy's count_nonzero(axis=1), zeros removed
+    if log1p:
+        obs[f"log1p_n_{var_type}_by_{expr_type}"] = np.log1p(obs[f"n_{var_type}_by_{expr_type}"])
+    obs[f"total_{expr_type}"] = _rows(c, adata.n_vars, nt, psum=True)["psum"]
+    if log1p:
+        obs[f"log1p_total_{expr_type}"] = np.log1p(obs[f"total_{expr_type}"])
+    if percent_top:
+        from scanpy.preprocessing._qc import top_segment_proportions
+
+        percent_top = sorted(percent_top)
+        proportions = top_segment_proportions(x, percent_top)
+        for i, n in enumerate(percent_top):
+            obs[f"pct_{expr_type}_in_top_{n}_{var_type}"] = proportions[:, i] * 100
+    for q, m in zip(qc_vars, masks, strict=True):
+        obs[f"total_{expr_type}_{q}"] = _rows(c, adata.n_vars, nt, mask=m)["msum"]
+        if log1p:
+            obs[f"log1p_total_{expr_type}_{q}"] = np.log1p(obs[f"total_{expr_type}_{q}"])
+        obs[f"pct_{expr_type}_{q}"] = obs[f"total_{expr_type}_{q}"] / obs[f"total_{expr_type}"] * 100
+
+    total = _core.cols_sum(*c, adata.n_vars, cw, nt)
+    var = pd.DataFrame(index=adata.var_names)
+    var[f"n_cells_by_{expr_type}"], var[f"mean_{expr_type}"] = n_cells, total / x.shape[0]
+    if log1p:
+        var[f"log1p_mean_{expr_type}"] = np.log1p(var[f"mean_{expr_type}"])
+    var[f"pct_dropout_by_{expr_type}"] = (1 - var[f"n_cells_by_{expr_type}"] / x.shape[0]) * 100
+    var[f"total_{expr_type}"] = total
+    if log1p:
+        var[f"log1p_total_{expr_type}"] = np.log1p(var[f"total_{expr_type}"])
+
+    if not inplace:
+        return obs, var
+    adata.obs[obs.columns] = obs
+    adata.var[var.columns] = var
+    return None
+
+
+def normalize_total(
+    adata,
+    *,
+    target_sum=None,
+    exclude_highly_expressed=False,
+    max_fraction=0.05,
+    key_added=None,
+    layer=None,
+    obsm=None,
+    inplace=True,
+    copy=False,
+    num_threads=None,
+):
+    """Scale every cell to the same total count: scanpy's ``pp.normalize_total``, same values bit for bit.
+
+    Each cell's total is summed in double in stored order and rounded to the data's dtype (scanpy's numba kernel);
+    the cell's entries are then divided, in place, by ``total / target_sum`` (cells with total 0 are left as they
+    are). Integer data are first converted to float32, as in scanpy.
+
+    Parameters
+    ----------
+    adata : AnnData
+        Cells x genes; the matrix (X or ``layers[layer]``) a scipy CSR matrix (float32, float64, int32 or int64).
+        Anything else, ``exclude_highly_expressed=True``, ``obsm``, ``inplace=False`` and ``copy=True`` go to scanpy.
+    target_sum : float or None
+        Total of every cell after scaling. None takes the median of the nonzero totals.
+    exclude_highly_expressed, max_fraction
+        scanpy's options; ``exclude_highly_expressed=True`` goes to scanpy.
+    key_added : str or None
+        Name of an obs column for the scaling factors (``total / target_sum``).
+    layer : str or None
+        Layer to normalise instead of X.
+    obsm, inplace, copy
+        scanpy's options; ``obsm``, ``inplace=False`` and ``copy=True`` go to scanpy.
+    num_threads : int or None
+        Threads; None uses every CPU of the affinity mask. Results do not depend on it.
+
+    Returns
+    -------
+    None. The matrix is normalised in place (a float32 copy for integer data), and ``obs[key_added]`` written if
+    asked. Warns "Some cells have zero counts" as scanpy does.
+    """
+    x = None if exclude_highly_expressed or obsm is not None or not inplace or copy or adata.is_view else _rep(adata, layer)
+    c = None if x is None else _csr(x)
+    if c is None or not 0 <= max_fraction <= 1:
+        return _sc.normalize_total(
+            adata,
+            target_sum=target_sum,
+            exclude_highly_expressed=exclude_highly_expressed,
+            max_fraction=max_fraction,
+            key_added=key_added,
+            layer=layer,
+            obsm=obsm,
+            inplace=inplace,
+            copy=copy,
+        )
+    if np.issubdtype(x.dtype, np.integer):
+        x = x.astype(np.float32)
+        c = _csr(x)
+    nt = threads(num_threads)
+    counts = _rows(c, adata.n_vars, nt, dsum=True)["dsum"].astype(x.dtype)
+    if target_sum is None:
+        target_sum = np.median(counts[counts > 0])
+    counts = counts / target_sum
+    if not np.all(counts > 0):
+        warnings.warn("Some cells have zero counts", UserWarning, stacklevel=2)
+    scale = counts.copy() + (counts == 0)
+    if scale.dtype == x.dtype:
+        _core.divide(c[0], x.data, scale, nt)
+    else:  # e.g. a float64 target_sum on float32 data: numpy's result dtype, as in scanpy
+        x.data = np.true_divide(x.data, np.repeat(scale, np.diff(c[0])))
+    if key_added is not None:
+        adata.obs[key_added] = counts
+    if layer is None:
+        adata.X = x
+    else:
+        adata.layers[layer] = x
+    return None
+
+
+def log1p(data, *, base=None, copy=False, chunked=False, chunk_size=None, layer=None, obsm=None, num_threads=None):
+    """``log(1 + x)`` of the matrix, in place: scanpy's ``pp.log1p``, same values (numpy's log1p, on threads).
+
+    Parameters
+    ----------
+    data : AnnData
+        Its X (or ``layers[layer]``) a float32 or float64 scipy CSR / CSC matrix or C-contiguous array. Anything
+        else (integer data, a bare matrix, a view, ``copy``, ``chunked``, ``obsm``) goes to scanpy.
+    base : float or None
+        Logarithm base; None is the natural log.
+    copy, chunked, chunk_size, obsm
+        scanpy's options, which go to scanpy.
+    layer : str or None
+        Layer to transform instead of X.
+    num_threads : int or None
+        Threads; None uses every CPU of the affinity mask.
+
+    Returns
+    -------
+    None. Transforms the matrix in place and writes ``uns["log1p"] = {"base": base}``; warns, as scanpy does, when
+    ``uns["log1p"]`` is already there.
+    """
+    x = (
+        _rep(data, layer)
+        if isinstance(data, AnnData) and not (copy or chunked or obsm is not None or data.is_view or data.isbacked)
+        else None
+    )
+    flat = None
+    if sp.issparse(x) and x.format in ("csr", "csc"):
+        flat = x.data
+    elif isinstance(x, np.ndarray) and x.flags.c_contiguous:
+        flat = x.reshape(-1)
+    if flat is None or flat.dtype not in (np.float32, np.float64):
+        return _sc.log1p(data, base=base, copy=copy, chunked=chunked, chunk_size=chunk_size, layer=layer, obsm=obsm)
+    if "log1p" in data.uns:
+        logg.warning("adata.X seems to be already log-transformed.")
+
+    def piece(a, b):
+        np.log1p(flat[a:b], out=flat[a:b])
+        if base is not None:
+            np.divide(flat[a:b], np.log(base), out=flat[a:b])
+
+    _map(piece, len(flat), threads(num_threads))
+    data.uns["log1p"] = {"base": base}
+    return None
+
+
+def highly_variable_genes(
+    adata,
+    *,
+    layer=None,
+    n_top_genes=None,
+    min_disp=0.5,
+    max_disp=np.inf,
+    min_mean=0.0125,
+    max_mean=3,
+    span=0.3,
+    n_bins=20,
+    flavor="seurat",
+    subset=False,
+    inplace=True,
+    batch_key=None,
+    check_values=True,
+    filter_unexpressed_genes=None,
+    num_threads=None,
+):
+    """Highly variable genes: scanpy's ``pp.highly_variable_genes`` for ``flavor="seurat"`` and ``"cell_ranger"``,
+    same results bit for bit.
+
+    The per-gene means and variances are the expensive part; carmel computes them in C, as fast-array-utils'
+    ``mean_var`` does: one stripe of cells per numba thread (``numba.get_num_threads()``; scanpy's own result
+    depends on it in the last bits), summed in the same order. For "seurat" the values are ``expm1`` of the data
+    (numpy's, on threads). The binning, normalised dispersions and cutoffs are scanpy's own functions.
+
+    Parameters
+    ----------
+    adata : AnnData
+        Cells x genes, log-normalised (``normalize_total`` + ``log1p``); X (or ``layers[layer]``) a float32 or
+        float64 scipy CSR matrix with canonical indices. Anything else, ``flavor="seurat_v3"``/``"seurat_v3_paper"``,
+        ``batch_key``, ``filter_unexpressed_genes=True`` and a log1p ``base`` with "seurat" go to scanpy.
+    layer : str or None
+        Layer to use instead of X.
+    n_top_genes : int or None
+        Keep this many genes, ranked by normalised dispersion; the four cutoffs below are then ignored.
+    min_disp, max_disp, min_mean, max_mean : float
+        Cutoffs on the normalised dispersion and the mean (exclusive bounds, as in scanpy).
+    span, check_values
+        seurat_v3 options, given to scanpy.
+    n_bins : int, default 20
+        Number of mean bins for the normalisation of the dispersions ("seurat").
+    flavor : {"seurat", "cell_ranger", "seurat_v3", "seurat_v3_paper"}, default "seurat"
+    subset : bool, default False
+        Keep only the highly variable genes (in place, or in the returned DataFrame).
+    inplace : bool, default True
+        True writes into ``adata.var``; False returns the DataFrame.
+    batch_key, filter_unexpressed_genes
+        scanpy's options; given, they go to scanpy.
+    num_threads : int or None
+        Threads; None uses every CPU of the affinity mask. Results do not depend on it.
+
+    Returns
+    -------
+    None with ``inplace=True``: writes ``var["highly_variable"]``, ``var["means"]``, ``var["dispersions"]``,
+    ``var["dispersions_norm"]`` (float32) and ``uns["hvg"] = {"flavor": flavor}``. Otherwise the DataFrame with
+    those columns and ``mean_bin``.
+    """
+    kw = dict(
+        layer=layer,
+        n_top_genes=n_top_genes,
+        min_disp=min_disp,
+        max_disp=max_disp,
+        min_mean=min_mean,
+        max_mean=max_mean,
+        span=span,
+        n_bins=n_bins,
+        flavor=flavor,
+        subset=subset,
+        inplace=inplace,
+        batch_key=batch_key,
+        check_values=check_values,
+        filter_unexpressed_genes=filter_unexpressed_genes,
+    )
+    ok = (
+        isinstance(adata, AnnData)
+        and flavor in ("seurat", "cell_ranger")
+        and not batch_key
+        and not filter_unexpressed_genes
+        and not (flavor == "seurat" and adata.uns.get("log1p", {}).get("base") is not None)
+    )
+    c = _csr(_rep(adata, layer)) if ok else None
+    nt = threads(num_threads)
+    cols = _cols(c, adata.n_vars, nt) if c is not None and c[2].dtype in (np.float32, np.float64) else None
+    if cols is None:
+        return _sc.highly_variable_genes(adata, **kw)
+    import numba
+    from scanpy.preprocessing._highly_variable_genes import _Cutoffs, _get_disp_stats, _get_mean_bins, _subset_genes
+
+    cutoff = _Cutoffs.validate(
+        n_top_genes=n_top_genes, min_disp=min_disp, max_disp=max_disp, min_mean=min_mean, max_mean=max_mean
+    )
+    ip, ix, d = c
+    v = d
+    if flavor == "seurat":
+        v = np.empty_like(d)
+        _map(lambda a, b: np.expm1(d[a:b], out=v[a:b]), len(d), nt)
+    s, ss = _core.cols_meanvar(ip, ix, v, adata.n_vars, cols[3], numba.get_num_threads(), nt)
+    del v
+    n = adata.n_obs
+    mean = s / n
+    var = ss / n - (s / n) ** 2
+    if n != 1:
+        var *= n / (n - 1)
+
+    # scanpy's _highly_variable_genes_single_batch from here on
+    mean[mean == 0] = 1e-12
+    dispersion = var / mean
+    if flavor == "seurat":
+        dispersion[dispersion == 0] = np.nan
+        dispersion = np.log(dispersion)
+        mean = np.log1p(mean)
+    df = pd.DataFrame(dict(zip(["means", "dispersions"], (mean, dispersion), strict=True)))
+    df["mean_bin"] = _get_mean_bins(df["means"], flavor, n_bins)
+    disp_stats = _get_disp_stats(df, flavor)
+    df["dispersions_norm"] = (df["dispersions"] - disp_stats["avg"]) / disp_stats["dev"]
+    df["highly_variable"] = _subset_genes(
+        adata, mean=mean, dispersion_norm=df["dispersions_norm"].to_numpy(), cutoff=cutoff
+    )
+    df.index = adata.var_names
+
+    if not inplace:
+        return df.loc[df["highly_variable"]] if subset else df
+    adata.uns["hvg"] = {"flavor": flavor}
+    adata.var["highly_variable"] = df["highly_variable"]
+    adata.var["means"] = df["means"]
+    adata.var["dispersions"] = df["dispersions"]
+    adata.var["dispersions_norm"] = df["dispersions_norm"].astype(np.float32)
+    if subset:
+        _subset(adata, nt, var=df["highly_variable"].to_numpy())
+    return None
 
 
 def pca(adata, n_comps=50, *, mask_var="highly_variable", num_threads=None):

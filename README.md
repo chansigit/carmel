@@ -2,8 +2,8 @@
 
 **C**-**A**ccelerated **R**NA **M**atrix **E**ngine and **L**ibrary.
 
-A minimal scanpy-like single-cell toolkit on AnnData. The core steps run on the ECA engines; QC, normalisation, HVG
-selection and plotting are scanpy's. Every slot carmel writes is the one scanpy writes, so `sc.pl` / `sc.get` read it.
+A minimal scanpy-like single-cell toolkit on AnnData. The core steps run on the ECA engines, preprocessing on carmel's
+own C kernels; plotting is scanpy's. Every slot carmel writes is the one scanpy writes, so `sc.pl` / `sc.get` read it.
 
 | carmel | engine |
 |---|---|
@@ -13,7 +13,8 @@ selection and plotting are scanpy's. Every slot carmel writes is the one scanpy 
 | `tl.leiden` | [eca-leiden](https://github.com/chansigit/eca-leiden) (deterministic: same labels for any thread count) |
 | `tl.rank_genes_groups` | [eca-deg](https://github.com/chansigit/eca-deg) Wilcoxon |
 | `read_h5ad`, `read_zarr` | carmel.io: whole or partial reads, chunks decoded in parallel |
-| `pp.filter_*`, `normalize_total`, `log1p`, `highly_variable_genes`, `pl.*` | scanpy |
+| `pp.filter_cells`, `filter_genes`, `calculate_qc_metrics`, `normalize_total`, `log1p`, `highly_variable_genes` (seurat, cell_ranger) | carmel's C kernels: multithreaded, scanpy's results bit for bit |
+| `pl.*`, `datasets`, HVG `seurat_v3` | scanpy |
 
 ## Reading files
 
@@ -26,7 +27,7 @@ meta = cm.read_h5ad("x.h5ad", meta=True)                      # n_obs, n_vars, s
 adata = cm.read_zarr("x.zarr", obs=slice(0, 10000))           # same arguments for zarr stores
 ```
 
-Only the bytes a request needs are read. gzip (h5ad) and zstd (zarr, v2 or v3, sharded or not) chunks are inflated by
+Only the bytes a request needs are read. gzip with or without shuffle (h5ad) and zstd (zarr, v2 or v3, sharded or not) chunks are inflated by
 worker threads straight into the output arrays; other codecs go through h5py / zarr. On 16 CPUs, a 124k-cell file
 (X and a counts layer, 393M nonzeros each, plus obsp and 150 obs columns), page cache warm:
 
@@ -37,10 +38,32 @@ worker threads straight into the output arrays; other codecs go through h5py / z
 | zarr v3, sharded zstd (1.5 GB): whole store | 15.5 s | 3.4 s |
 | h5ad gzip: first 10,000 cells (anndata: `backed="r"`, then `to_memory`) | 20.1 s, 4.3 GB peak | 1.6 s, 0.7 GB peak |
 | h5ad gzip: `meta=True` (anndata: `backed="r"`) | 19.4 s | 0.1 s |
+| h5ad shuffle + gzip (eca-pp `standardized.h5ad`, 103k × 101k, 213M nonzeros): X (h5py's three reads) | 7.9 s | 1.6 s |
+
+## Preprocessing
+
+`cm.pp.filter_cells`, `filter_genes`, `calculate_qc_metrics`, `normalize_total`, `log1p` and `highly_variable_genes`
+take scanpy's arguments and leave the AnnData exactly as scanpy does: same slots, same dtypes, same floating-point
+values. Every sum is taken in the order and precision of the scanpy / scipy / numba code it replaces (`carmel/_pp.h`),
+elementwise maths is numpy's, and results do not depend on the thread count. Filters cut X and the CSR layers in one
+parallel copy instead of anndata's. Inputs the kernels do not take (dense or CSC X, views, `batch_key`, `seurat_v3`,
+`exclude_highly_expressed`, ...) go to scanpy unchanged. `python tests/test_pp.py` checks the equality.
+
+Same 124k-cell counts (393M nonzeros), 16 CPUs; the six steps of the pbmc3k recipe, results identical:
+
+| | scanpy (numba warm) | carmel |
+|---|---|---|
+| `filter_cells(min_genes=200)` | 10.8 s | 0.88 s |
+| `filter_genes(min_cells=3)` | 16.7 s | 1.09 s |
+| `calculate_qc_metrics(qc_vars=["mt"])` | 5.4 s | 0.87 s |
+| `normalize_total(target_sum=1e4)` | 2.2 s | 0.21 s |
+| `log1p` | 0.6 s | 0.07 s |
+| `highly_variable_genes` (seurat) | 5.7 s | 1.33 s |
+| total | 41 s | 4.5 s |
 
 ## Install
 
-eca-pca is not on PyPI yet: install its wheel from the
+carmel compiles a small C extension (needs a C compiler with OpenMP, Cython and numpy). eca-pca is not on PyPI yet: install its wheel from the
 [release](https://github.com/chansigit/eca-pca/releases) first (manylinux2014 wheels run on glibc 2.17, e.g. Sherlock).
 
 ```bash
@@ -70,7 +93,6 @@ cm.pl.umap(adata, color="leiden")
 
 `python pbmc3k.py` runs the full tutorial (QC included), writes `figures/` and `pbmc3k_carmel.h5ad`, and checks the
 result. On 16 CPUs (Sherlock, 2638 cells after QC): the five eca steps take 0.60 s together (PCA 0.20, graph 0.19,
-UMAP 0.12, Leiden 0.05, DEG 0.04); the first calls of scanpy's normalize_total and HVG take 6.6 s, almost all numba
-JIT compilation (0.2 s warm).
+UMAP 0.12, Leiden 0.05, DEG 0.04).
 
 ![umap](figures/umap_pbmc3k.png)

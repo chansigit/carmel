@@ -7,9 +7,12 @@
     tl.rank_genes_groups  eca-deg (Wilcoxon)
     read_h5ad, read_zarr  carmel.io: whole or partial reads (cells, genes, slots) or only the description,
                           chunks decoded in parallel
+    pp.filter_cells, pp.filter_genes, pp.calculate_qc_metrics, pp.normalize_total, pp.log1p,
+    pp.highly_variable_genes ("seurat", "cell_ranger")
+                          carmel's C kernels (_pp.h), multithreaded, scanpy's results bit for bit
 
-QC, normalisation, HVG selection, datasets and plotting are scanpy's (pp re-exports them, pl is scanpy.pl):
-every slot carmel writes is the one scanpy writes, so sc.pl / sc.get read it unchanged.
+Datasets and plotting are scanpy's (pl is scanpy.pl): every slot carmel writes is the one scanpy writes, so
+sc.pl / sc.get read it unchanged.
 """
 
 from scanpy import datasets, pl, settings  # noqa: F401

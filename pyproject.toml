@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=64", "Cython>=3.0", "numpy>=2.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -11,3 +11,6 @@ dependencies = ["scanpy", "eca-pca", "eca-neighbors", "eca-umap", "eca-leiden", 
 
 [tool.setuptools]
 packages = ["carmel"]
+
+[tool.setuptools.package-data]
+carmel = ["*.pyx", "*.h"]

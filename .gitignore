@@ -5,3 +5,6 @@ constraints.txt
 __pycache__/
 .ruff_cache/
 *.egg-info/
+build/
+carmel/_core.c
+carmel/*.so

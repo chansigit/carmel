@@ -1,8 +1,10 @@
 """carmel.io against anndata: python tests/test_io.py [file.h5ad | store.zarr ...] (default: tutorials/pbmc3k_carmel.h5ad)."""
 
 import sys
+from math import prod
 
 import anndata as ad
+import h5py
 import numpy as np
 import pandas as pd
 import scipy.sparse as sp
@@ -97,7 +99,46 @@ def zarr_layouts():
     print("zarr layouts ok")
 
 
+def h5_layouts():
+    """The HDF5 fast path on every filter pipeline it accepts and several dtypes, with chunks never written and
+    chunks whose filter mask skips part of the pipeline (written directly)."""
+    import tempfile
+    import zlib
+
+    rng = np.random.default_rng(0)
+    pipelines = {
+        "raw": {},
+        "gzip": {"compression": "gzip"},
+        "shuffle": {"shuffle": True},
+        "shuffle+gzip": {"shuffle": True, "compression": "gzip", "compression_opts": 4},
+    }
+    with tempfile.TemporaryDirectory() as d, io._Reader(8) as r, h5py.File(f"{d}/t.h5", "w") as f:
+        for dt in (np.uint32, np.float64, np.int16, np.uint8):
+            for shape in ((100003,), (100003, 3)):
+                x = (rng.random(shape) * 1000).astype(dt)
+                for name, kw in pipelines.items():
+                    key = f"{np.dtype(dt).name}-{len(shape)}-{name}"
+                    a = f.create_dataset(key, shape=shape, dtype=dt, chunks=(1000, *shape[1:]), **kw)
+                    a[:50000] = x[:50000]
+                    a[60000:] = x[60000:]
+                    if name == "shuffle+gzip":  # chunks 52-54 with deflate (bit 1), shuffle (bit 0), both skipped
+                        es, n = x.itemsize, 1000 * prod(shape[1:])
+                        for k, mask in ((52, 2), (53, 1), (54, 3)):
+                            c = x[k * 1000 : (k + 1) * 1000].tobytes()
+                            sh = np.frombuffer(c, np.uint8).reshape(n, es).T.tobytes()
+                            raw = {2: sh, 1: zlib.compress(c), 3: c}[mask]
+                            a.id.write_direct_chunk((k * 1000, *[0] * (len(shape) - 1)), raw, filter_mask=mask)
+                        assert np.array_equal(a[52000:55000], x[52000:55000]), key  # h5py reads them back
+                    want = a[:]
+                    assert io._h5_plan(a) is not None, key
+                    for lo, hi in [([0], [100003]), ([5, 49990, 99000], [700, 60010, 100003])]:
+                        got = r.runs(a, np.array(lo), np.array(hi))
+                        assert np.array_equal(got, np.concatenate([want[a_:b] for a_, b in zip(lo, hi)])), key
+    print("h5 layouts ok")
+
+
 if __name__ == "__main__":
     io._SMALL, io._TASK = 0, 1 << 12  # small test arrays through the fast path and the thread pool too
     zarr_layouts()
+    h5_layouts()
     main(sys.argv[1:] or ["tutorials/pbmc3k_carmel.h5ad"])

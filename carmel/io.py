@@ -5,9 +5,9 @@
 
 Numeric arrays are read without the file library's data path: the chunks' locations are looked up once (HDF5's
 chunk index, zarr's chunk files or shard indexes), then worker threads ``pread`` the stored bytes and decode them
-(gzip via the system libz, zstd via libzstd, both called without the GIL) straight into the output array. Each
-chunk must span every column (true of anndata's sparse components and obs/var columns). Other layouts and codecs
-(shuffle, lzf, blosc, column-split chunks, remote stores), strings and arrays under 64 KB go through h5py / zarr.
+(gzip via the system libz, zstd via libzstd, both called without the GIL; HDF5's shuffle undone in C) straight
+into the output array. Each chunk must span every column (true of anndata's sparse components and obs/var columns).
+Other layouts and codecs (lzf, blosc, fletcher32, column-split chunks, remote stores), strings and arrays under 64 KB go through h5py / zarr.
 ``uns`` and rare encodings are decoded by anndata's own reader.
 """
 
@@ -24,13 +24,14 @@ import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 
+from . import _core
 from ._util import threads
 
 SLOTS = ("X", "layers", "obs", "var", "obsm", "varm", "obsp", "varp", "uns", "raw")
 _SMALL = 64 << 10  # arrays below this many bytes are read whole by their own library
 _TASK = 4 << 20  # least output bytes per thread task
 _PIECE = 64 << 20  # contiguous reads are split into pieces of this size for the threads
-_DEFLATE = 1  # HDF5 filter id
+_H5_FILTERS = {1: "deflate", 2: "shuffle"}  # HDF5 filter ids the plan decodes
 
 
 def read_h5ad(
@@ -475,7 +476,7 @@ class _Plan:
     """Where the chunks of an array are: ``c0`` rows per chunk (each spans every other axis), ``n`` rows, the
     fill value of chunks never written, and ``locate(reader, ks)``: for each chunk index, ``None`` (not
     written) or ``(source, offset, size, codec)``. ``source`` is an open fd, or a path to open per read; codec is
-    None (raw), "deflate" or "zstd"."""
+    None (raw) or a key of ``_DECODE``."""
 
     def __init__(self, c0, n, fill, locate):
         self.c0, self.n, self.fill, self.locate = c0, n, fill, locate
@@ -483,24 +484,26 @@ class _Plan:
 
 def _h5_plan(ds):
     """Plan for an HDF5 dataset h5py would otherwise read, or None to let h5py read it (strings, tiny arrays,
-    filters other than deflate, chunks that split the columns)."""
+    filters other than shuffle and deflate, chunks that split the columns)."""
     if ds.ndim == 0 or ds.dtype.kind not in "biuf" or ds.nbytes < _SMALL or ds.file.userblock_size:
         return None
     plist = ds.id.get_create_plist()
     layout = plist.get_layout()
-    filters = [plist.get_filter(i)[0] for i in range(plist.get_nfilters())]
+    filters = [plist.get_filter(i) for i in range(plist.get_nfilters())]
     path, n, fill = ds.file.filename, ds.shape[0], ds.fillvalue
     if layout == h5py.h5d.CONTIGUOUS and not filters:
         base = ds.id.get_offset()
         return _Plan(n, n, fill, lambda r, ks: [None if base is None else (r._fd(path), base, ds.nbytes, None)])
     if layout != h5py.h5d.CHUNKED or ds.chunks[1:] != ds.shape[1:]:
         return None
-    if filters == [_DEFLATE] and _libz is not None:
-        codec = "deflate"
-    elif not filters:
-        codec = None
-    else:
+    names = [_H5_FILTERS.get(f[0]) for f in filters]
+    if None in names or names not in ([], ["deflate"], ["shuffle"], ["shuffle", "deflate"]):
         return None
+    if ("deflate" in names and _libz is None) or any(f[0] == 2 and tuple(f[2][:1]) not in ((), (ds.dtype.itemsize,)) for f in filters):
+        return None
+
+    def codec(mask):  # bit i of a chunk's filter mask: filter i of the pipeline was skipped for it
+        return "+".join(x for i, x in enumerate(names) if not mask >> i & 1) or None
     c0, dsid = ds.chunks[0], ds.id
     zeros = (0,) * (ds.ndim - 1)
 
@@ -515,7 +518,7 @@ def _h5_plan(ds):
         return [
             None
             if si is None or si.byte_offset is None
-            else (fd, si.byte_offset, si.size, None if si.filter_mask & 1 else codec)
+            else (fd, si.byte_offset, si.size, codec(si.filter_mask))
             for si in infos
         ]
 
@@ -662,7 +665,18 @@ def _unzstd(dst, raw):
         raise OSError("corrupt zstd chunk")
 
 
-_DECODE = {"deflate": _inflate, "zstd": _unzstd}
+def _inflate_unshuffle(dst, raw):
+    tmp = np.empty(dst.nbytes, np.uint8)
+    _inflate(tmp, raw)
+    _core.unshuffle(dst, tmp)
+
+
+_DECODE = {
+    "deflate": _inflate,
+    "zstd": _unzstd,
+    "shuffle": lambda dst, raw: _core.unshuffle(dst, raw),
+    "shuffle+deflate": _inflate_unshuffle,
+}
 
 
 def _memmove(dst, src):
