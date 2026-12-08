@@ -10,7 +10,31 @@ selection and plotting are scanpy's. Every slot carmel writes is the one scanpy 
 | `tl.umap` | eca-umap layout of that graph |
 | `tl.leiden` | [eca-leiden](https://github.com/chansigit/eca-leiden) (deterministic: same labels for any thread count) |
 | `tl.rank_genes_groups` | [eca-deg](https://github.com/chansigit/eca-deg) Wilcoxon |
+| `read_h5ad`, `read_zarr` | carmel.io: whole or partial reads, chunks decoded in parallel |
 | `pp.filter_*`, `normalize_total`, `log1p`, `highly_variable_genes`, `pl.*` | scanpy |
+
+## Reading files
+
+```python
+adata = cm.read_h5ad("x.h5ad")                                # everything, as anndata.read_h5ad
+adata = cm.read_h5ad("x.h5ad", obs=slice(0, 10000))           # first 10,000 cells, every slot cut to them
+adata = cm.read_h5ad("x.h5ad", obs=cells, var=genes,          # index arrays, masks or names
+                     elems=["X", "obs/leiden", "obsm/X_umap"])  # only these slots
+meta = cm.read_h5ad("x.h5ad", meta=True)                      # n_obs, n_vars, shapes, dtypes, nnz: no array read
+adata = cm.read_zarr("x.zarr", obs=slice(0, 10000))           # same arguments for zarr stores
+```
+
+Only the bytes a request needs are read. gzip (h5ad) and zstd (zarr, v2 or v3, sharded or not) chunks are inflated by
+worker threads straight into the output arrays; other codecs go through h5py / zarr. On 16 CPUs, a 124k-cell file
+(X and a counts layer, 393M nonzeros each, plus obsp and 150 obs columns), page cache warm:
+
+| | anndata | carmel |
+|---|---|---|
+| h5ad, uncompressed (6.6 GB): whole file | 5.5 s | 2.5 s |
+| h5ad, gzip (1.9 GB): whole file | 35.7 s | 6.1 s |
+| zarr v3, sharded zstd (1.5 GB): whole store | 15.5 s | 3.4 s |
+| h5ad gzip: first 10,000 cells (anndata: `backed="r"`, then `to_memory`) | 20.1 s, 4.3 GB peak | 1.6 s, 0.7 GB peak |
+| h5ad gzip: `meta=True` (anndata: `backed="r"`) | 19.4 s | 0.1 s |
 
 ## Install
 

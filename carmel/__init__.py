@@ -5,13 +5,16 @@
     tl.umap               eca-umap layout of that graph
     tl.leiden             eca-leiden
     tl.rank_genes_groups  eca-deg (Wilcoxon)
+    read_h5ad, read_zarr  carmel.io: whole or partial reads (cells, genes, slots) or only the description,
+                          chunks decoded in parallel
 
 QC, normalisation, HVG selection, datasets and plotting are scanpy's (pp re-exports them, pl is scanpy.pl):
 every slot carmel writes is the one scanpy writes, so sc.pl / sc.get read it unchanged.
 """
 
-from scanpy import datasets, pl, read_h5ad, settings  # noqa: F401
+from scanpy import datasets, pl, settings  # noqa: F401
 
-from . import pp, tl  # noqa: F401
+from . import io, pp, tl  # noqa: F401
+from .io import read_h5ad, read_zarr  # noqa: F401
 
 __version__ = "0.0.1"
