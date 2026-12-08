@@ -1,9 +1,11 @@
 """Preprocessing.
 
-QC, filtering, normalisation, log1p and HVG selection run on carmel's C kernels (``_pp.h``) and give scanpy's
-results bit for bit: the same obs / var / uns entries, the same matrices, the same floating-point values. Each sum
-is taken in the order and precision scanpy's code takes it, and elementwise maths (log1p, expm1) is numpy's,
-spread over threads. Inputs the kernels do not take (dense or CSC matrices, backed or view AnnData, options such as
+QC, filtering, normalisation, log1p and HVG selection run on carmel's C kernels (``_pp.h``). All but HVG selection
+give scanpy's results bit for bit: the same obs / var / uns entries, the same matrices, the same floating-point
+values; each sum is taken in the order and precision scanpy's code takes it, and log1p is numpy's, spread over
+threads (or carmel's own with ``portable=True``). ``highly_variable_genes`` writes the same slots with statistics
+that agree with scanpy's to about 1e-7: its sums are taken in fp64 in a fixed order instead. Inputs the kernels do
+not take (dense or CSC matrices, backed or view AnnData, options such as
 ``exclude_highly_expressed`` or ``flavor="seurat_v3"``) go to scanpy unchanged.
 
 ``pca`` and ``neighbors`` run on the eca engines.
@@ -397,6 +399,10 @@ def normalize_total(
     the cell's entries are then divided, in place, by ``total / target_sum`` (cells with total 0 are left as they
     are). Integer data are first converted to float32, as in scanpy.
 
+    On the carmel kernel's path (the inputs listed under ``adata`` below) the result does not depend on the CPU: it
+    takes only IEEE-754 additions in a fixed order, conversions and divisions. Inputs that go to scanpy are not
+    covered.
+
     Parameters
     ----------
     adata : AnnData
@@ -458,8 +464,26 @@ def normalize_total(
     return None
 
 
-def log1p(data, *, base=None, copy=False, chunked=False, chunk_size=None, layer=None, obsm=None, num_threads=None):
+def log1p(
+    data,
+    *,
+    base=None,
+    copy=False,
+    chunked=False,
+    chunk_size=None,
+    layer=None,
+    obsm=None,
+    num_threads=None,
+    portable=False,
+):
     """``log(1 + x)`` of the matrix, in place: scanpy's ``pp.log1p``, same values (numpy's log1p, on threads).
+
+    numpy picks its ``log1p`` at run time by CPU (Intel SVML with AVX-512, the C library's otherwise), so on the
+    default path, as in scanpy, the last bits of the result vary with the CPU and the C library (by 1-2 ulp, which
+    is ordinary for a math library). ``portable=True`` uses carmel's own kernel instead (``cm_log1p`` in ``_pp.h``:
+    fdlibm's ``log1p``, in double, with IEEE-754 basic operations only) and gives the same bits on every CPU:
+    float32 data get the correctly rounded ``log1p`` (what numpy returns through glibc 2.41 on a machine without
+    AVX-512), float64 data get fdlibm's result (within 1 ulp of numpy's). See "Portable lognorm" in the README.
 
     Parameters
     ----------
@@ -474,6 +498,9 @@ def log1p(data, *, base=None, copy=False, chunked=False, chunk_size=None, layer=
         Layer to transform instead of X.
     num_threads : int or None
         Threads; None uses every CPU of the affinity mask.
+    portable : bool, default False
+        Use carmel's own ``log1p`` instead of numpy's: the same bits on every CPU and for any thread count. Nothing
+        goes to scanpy then: an input the kernel does not take, or a ``base``, raises ValueError.
 
     Returns
     -------
@@ -490,7 +517,13 @@ def log1p(data, *, base=None, copy=False, chunked=False, chunk_size=None, layer=
         flat = x.data
     elif isinstance(x, np.ndarray) and x.flags.c_contiguous:
         flat = x.reshape(-1)
-    if flat is None or flat.dtype not in (np.float32, np.float64):
+    ok = flat is not None and flat.dtype in (np.float32, np.float64)
+    if portable and not (ok and base is None and flat.flags.c_contiguous and flat.flags.writeable):
+        raise ValueError(
+            "carmel: log1p(portable=True) takes an AnnData (not a view, not backed) whose matrix is a float32 or "
+            "float64 CSR / CSC matrix or C-contiguous array, with base=None and without copy, chunked or obsm"
+        )
+    if not ok:
         return _sc.log1p(data, base=base, copy=copy, chunked=chunked, chunk_size=chunk_size, layer=layer, obsm=obsm)
     if "log1p" in data.uns:
         logg.warning("adata.X seems to be already log-transformed.")
@@ -500,7 +533,10 @@ def log1p(data, *, base=None, copy=False, chunked=False, chunk_size=None, layer=
         if base is not None:
             np.divide(flat[a:b], np.log(base), out=flat[a:b])
 
-    _map(piece, len(flat), threads(num_threads))
+    if portable:
+        _core.log1p(flat, threads(num_threads))
+    else:
+        _map(piece, len(flat), threads(num_threads))
     data.uns["log1p"] = {"base": base}
     return None
 
@@ -524,13 +560,15 @@ def highly_variable_genes(
     filter_unexpressed_genes=None,
     num_threads=None,
 ):
-    """Highly variable genes: scanpy's ``pp.highly_variable_genes`` for ``flavor="seurat"`` and ``"cell_ranger"``,
-    same results bit for bit.
+    """Highly variable genes: scanpy's ``pp.highly_variable_genes`` for ``flavor="seurat"`` and ``"cell_ranger"``.
+    The same method and the same slots; the statistics agree with scanpy's to about 1e-7 (float32 data), not bit for
+    bit, and so do the genes selected unless two of them are that close at the cutoff.
 
-    The per-gene means and variances are the expensive part; carmel computes them in C, as fast-array-utils'
-    ``mean_var`` does: one stripe of cells per numba thread (``numba.get_num_threads()``; scanpy's own result
-    depends on it in the last bits), summed in the same order. For "seurat" the values are ``expm1`` of the data
-    (numpy's, on threads). The binning, normalised dispersions and cutoffs are scanpy's own functions.
+    The per-gene means and variances are the expensive part; carmel computes them in C in one pass over the matrix:
+    each gene's sums in fp64, in row order, by one thread, with ``expm1`` (for "seurat") taken on the fly, so nothing
+    is copied and the result is the same for any thread count. scanpy's own sums are float32 squares added in
+    stripes of cells, one per numba thread, after an ``expm1`` copy of the data, and depend on that thread count in
+    the last bits. The binning, normalised dispersions and cutoffs are scanpy's own functions.
 
     Parameters
     ----------
@@ -602,21 +640,16 @@ def highly_variable_genes(
             cols = None  # scanpy's errors and empty batches
     if cols is None:
         return _sc.highly_variable_genes(adata, **kw)
-    import numba
     from scanpy.preprocessing._highly_variable_genes import _Cutoffs, _get_disp_stats, _get_mean_bins, _subset_genes
 
     cutoff = _Cutoffs.validate(
         n_top_genes=n_top_genes, min_disp=min_disp, max_disp=max_disp, min_mean=min_mean, max_mean=max_mean
     )
     ip, ix, d = c
-    v = d
-    if flavor == "seurat":
-        v = np.empty_like(d)
-        _map(lambda a, b: np.expm1(d[a:b], out=v[a:b]), len(d), nt)
 
     def single_batch(rows, filter_unexpressed):
         """scanpy's _highly_variable_genes_single_batch on the cells ``rows`` (None: all)."""
-        s, ss, npos = _core.cols_meanvar(ip, ix, v, d, adata.n_vars, cols[3], numba.get_num_threads(), rows, nt)
+        s, ss, npos = _core.cols_meanvar(ip, ix, d, adata.n_vars, cols[3], flavor == "seurat", rows, nt)
         filt = npos >= 1 if filter_unexpressed else np.ones(adata.n_vars, bool)
         n_removed = np.sum(~filt)
         s, ss = s[filt], ss[filt]
@@ -679,7 +712,6 @@ def highly_variable_genes(
         else:
             df["dispersions_norm"] = df["dispersions_norm"].fillna(0)
             df["highly_variable"] = cutoff.in_bounds(df["means"], df["dispersions_norm"])
-    del v
 
     if not inplace:
         return df.loc[df["highly_variable"]] if subset else df

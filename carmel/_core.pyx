@@ -17,15 +17,16 @@ cdef extern from "_pp.h" nogil:
                       int64_t n_cols, int64_t *npos, int64_t *nz, int64_t *nnz, int threads)
     void cm_cols_sum(int64_t n_rows, const int64_t *ip, const void *ix, int w64, const void *x, int kind,
                      int64_t n_cols, const int64_t *cw, void *out, int threads)
-    int cm_cols_meanvar(int64_t n_rows, const int64_t *rows, const int64_t *ip, const void *ix, int w64,
-                        const void *x, const void *orig, int kind, int64_t n_cols, const int64_t *cw, int64_t S,
-                        double *s, double *ss, int64_t *npos, int threads)
+    void cm_cols_meanvar(int64_t n_rows, const int64_t *rows, const int64_t *ip, const void *ix, int w64,
+                         const void *x, int kind, int64_t n_cols, const int64_t *cw, int em, double *s,
+                         double *ss, int64_t *npos, int threads)
     void cm_take_count(int64_t n_out, const int64_t *rows, const int64_t *ip, const void *ix, int w64,
                        const int64_t *gid, int64_t *len, int threads)
     void cm_take(int64_t n_out, const int64_t *rows, const int64_t *ip, const void *ix, int w64, const void *x,
                  int sz, const int64_t *gid, const int64_t *op, void *oi, void *ox, int threads)
     void cm_divide(int64_t n_rows, const int64_t *ip, void *x, int kind, const void *scale, int threads)
     void cm_unshuffle(uint8_t *dst, const uint8_t *src, int64_t n, int64_t es)
+    void cm_log1p_inplace(void *x, int kind, int64_t n, int threads)
 
 
 KINDS = {np.dtype(np.float32): 0, np.dtype(np.float64): 1, np.dtype(np.int32): 2, np.dtype(np.int64): 3}
@@ -95,25 +96,23 @@ def cols_sum(ip, ix, x, int64_t n_cols, cw, int threads):
     return out
 
 
-def cols_meanvar(ip, ix, x, orig, int64_t n_cols, cw, int64_t stripes, rows, int threads):
-    """fast-array-utils' per-gene sums of x and x * x with `stripes` stripes, over the rows `rows` (int64, in order;
-    None: all); x float32 or float64. Returns (s, ss, npos): npos the entries with orig > 0 (orig: x's source data,
-    same dtype)."""
+def cols_meanvar(ip, ix, x, int64_t n_cols, cw, bint em, rows, int threads):
+    """Per-gene sums of f and f * f in fp64 over the rows `rows` (int64, in order; None: all), f = expm1(x) if `em`
+    else x; x float32 or float64. Each gene is summed in row order by one thread. Returns (s, ss, npos): npos the
+    entries with x > 0."""
     cdef int64_t n = ip.shape[0] - 1 if rows is None else rows.shape[0]
-    cdef int ret, w64 = ix.dtype == np.int64, kind = KINDS[x.dtype]
+    cdef int w64 = ix.dtype == np.int64, kind = KINDS[x.dtype]
     s, ss, npos = np.empty(n_cols), np.empty(n_cols), np.empty(n_cols, np.int64)
     cdef const int64_t *r_ = <const int64_t *>P(rows)
     cdef const int64_t *ip_ = <const int64_t *>P(ip)
     cdef const void *ix_ = P(ix)
     cdef const void *x_ = P(x)
-    cdef const void *o_ = P(orig)
     cdef const int64_t *cw_ = <const int64_t *>P(cw)
     cdef double *s_ = <double *>P(s)
     cdef double *ss_ = <double *>P(ss)
     cdef int64_t *np_ = <int64_t *>P(npos)
     with nogil:
-        ret = cm_cols_meanvar(n, r_, ip_, ix_, w64, x_, o_, kind, n_cols, cw_, stripes, s_, ss_, np_, threads)
-    _check(ret)
+        cm_cols_meanvar(n, r_, ip_, ix_, w64, x_, kind, n_cols, cw_, em, s_, ss_, np_, threads)
     return s, ss, npos
 
 
@@ -155,6 +154,15 @@ def divide(ip, x, scale, int threads):
     cdef const void *s_ = P(scale)
     with nogil:
         cm_divide(n, ip_, x_, kind, s_, threads)
+
+
+def log1p(x, int threads):
+    """In place x = log1p(x) with cm_log1pf / cm_log1p (the same bits on every CPU); x is 1-D, C-contiguous float32 or float64."""
+    cdef int kind = KINDS[x.dtype]
+    cdef int64_t n = x.shape[0]
+    cdef void *x_ = P(x)
+    with nogil:
+        cm_log1p_inplace(x_, kind, n, threads)
 
 
 def unshuffle(dst, src):

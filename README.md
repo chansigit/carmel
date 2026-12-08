@@ -13,7 +13,9 @@ own C kernels; plotting is scanpy's. Every slot carmel writes is the one scanpy 
 | `tl.leiden` | [eca-leiden](https://github.com/chansigit/eca-leiden) (deterministic: same labels for any thread count) |
 | `tl.rank_genes_groups` | [eca-deg](https://github.com/chansigit/eca-deg) Wilcoxon |
 | `read_h5ad`, `read_zarr` | carmel.io: whole or partial reads, chunks decoded in parallel |
-| `pp.filter_cells`, `filter_genes`, `calculate_qc_metrics`, `normalize_total`, `log1p`, `highly_variable_genes` (seurat, cell_ranger, with or without `batch_key`) | carmel's C kernels: multithreaded, scanpy's results bit for bit |
+| `pp.filter_cells`, `filter_genes`, `calculate_qc_metrics`, `normalize_total`, `log1p` | carmel's C kernels: multithreaded, scanpy's results bit for bit |
+| `pp.highly_variable_genes` (seurat, cell_ranger, with or without `batch_key`) | carmel's C kernel: multithreaded, float64 sums in a fixed order; scanpy's method and slots, statistics equal to about 1e-7 |
+| `pp.log1p(portable=True)` | carmel's own `log1p`: the same bits on every CPU (see Portable lognorm) |
 | `pl.*`, `datasets`, HVG `seurat_v3` | scanpy |
 
 ## Reading files
@@ -43,13 +45,24 @@ worker threads straight into the output arrays; other codecs go through h5py / z
 ## Preprocessing
 
 `cm.pp.filter_cells`, `filter_genes`, `calculate_qc_metrics`, `normalize_total`, `log1p` and `highly_variable_genes`
-take scanpy's arguments and leave the AnnData exactly as scanpy does: same slots, same dtypes, same floating-point
-values. Every sum is taken in the order and precision of the scanpy / scipy / numba code it replaces (`carmel/_pp.h`),
-elementwise maths is numpy's, and results do not depend on the thread count. Filters cut X and the CSR layers in one
-parallel copy instead of anndata's. Inputs the kernels do not take (dense or CSC X, views, `seurat_v3`,
-`exclude_highly_expressed`, ...) go to scanpy unchanged. With `batch_key`, each batch is read in place instead of copied. `python tests/test_pp.py` checks the equality.
+take scanpy's arguments and write the slots and dtypes scanpy writes. All but `highly_variable_genes` leave the
+AnnData exactly as scanpy does, floating-point values included: every sum is taken in the order and precision of the
+scanpy / scipy / numba code it replaces (`carmel/_pp.h`) and elementwise maths is numpy's. Results do not depend on
+the thread count. Filters cut X and the CSR layers in one parallel copy instead of anndata's. Inputs the kernels do
+not take (dense or CSC X, views, `seurat_v3`, `exclude_highly_expressed`, ...) go to scanpy unchanged.
 
-Same 124k-cell counts (393M nonzeros), 16 CPUs; the six steps of the pbmc3k recipe, results identical:
+`highly_variable_genes` follows scanpy's method (`seurat` and `cell_ranger` flavours, binning, normalised dispersions
+and cutoffs are scanpy's own functions) but not its arithmetic. scanpy takes `expm1` on a copy of the data and adds
+float32 squares in stripes of cells, one stripe per numba thread, so its last bits depend on that thread count.
+carmel takes each gene's sums in float64, in row order, with `expm1` on the fly: one pass, no copy, and the same
+result for any thread count. Means and dispersions agree with scanpy's to about 1e-7 (float32 data), and the genes
+selected were the same on every dataset compared (pbmc3k and four others, up to 684k cells); two genes closer than
+that at the cutoff could swap. With `batch_key`, each batch is read in place instead of copied.
+
+`python tests/test_pp.py` checks all of this: equality for the other steps; for `highly_variable_genes`, the
+statistics within 1e-5, the selection exactly, and 1 thread against 5 exactly.
+
+Same 124k-cell counts (393M nonzeros), 16 CPUs; the six steps of the pbmc3k recipe:
 
 | | scanpy (numba warm) | carmel |
 |---|---|---|
@@ -61,6 +74,70 @@ Same 124k-cell counts (393M nonzeros), 16 CPUs; the six steps of the pbmc3k reci
 | `highly_variable_genes` (seurat) | 5.7 s | 1.33 s |
 | total | 41 s | 4.5 s |
 | `highly_variable_genes(batch_key=..., n_top_genes=2000)`, 27 batches: seurat / cell_ranger | 29.1 / 25.3 s | 3.37 / 2.56 s |
+
+The `highly_variable_genes` rows were measured with the earlier kernel, which reproduced scanpy's float32 sums bit
+for bit. Earlier against current kernel, `flavor="seurat"`, `n_top_genes=2000`, 4 threads of an EPYC 7543 (time of
+the call; peak memory of the process holding the matrix):
+
+| lognorm CSR, float32 | earlier kernel | current kernel |
+|---|---|---|
+| 317k cells × 101k genes, 819M nonzeros | 3.7–4.0 s, 9.65 GB | 2.8 s, 6.53 GB |
+| 684k cells × 45k genes, 961M nonzeros | 4.8–4.9 s, 11.3 GB | 3.6 s, 7.63 GB |
+
+### Portable lognorm: `log1p(portable=True)`
+
+```python
+cm.pp.normalize_total(adata, target_sum=1e4)
+cm.pp.log1p(adata, portable=True)   # the same bits on every CPU; the default, portable=False, is unchanged
+```
+
+**Why.** By default `cm.pp.log1p` calls numpy's `log1p`, so it matches scanpy bit for bit and, like numpy, varies
+with the machine: numpy picks its `log1p` at run time by CPU, Intel SVML's vector version with AVX-512 and the C
+library's `log1pf` / `log1p` otherwise, and the C library's result changes between versions (glibc 2.41's `log1pf`
+is correctly rounded, 2.17's is not). The same counts then give a lognorm whose last bits differ between two kinds
+of node (10.64M nonzeros, Skylake-X against EPYC: 9% of the values differ, by at most 2 ulp). Differences of 1-2 ulp
+are ordinary for a math library and do not matter for analysis; they matter only to something downstream that
+addresses results by content or compares them byte for byte.
+
+**What.** `portable=True` uses carmel's own kernel (`cm_log1p` in `carmel/_pp.h`): fdlibm's `log1p` (FreeBSD msun's
+`s_log1p.c`) in double, rounded to the data's dtype. It takes only IEEE-754 double additions, subtractions,
+multiplications and divisions and integer operations on the bit pattern, in a fixed order: no libm call, no table
+lookup, no run-time CPU dispatch; the extension is built without FMA contraction (`-ffp-contract=off`) and without
+`-ffast-math` (with it, `_pp.h` refuses to compile). Each of those operations is correctly rounded, so the result
+depends on the input bits alone, not on the CPU, the C library, the numpy version or the thread count.
+
+- float32: the correctly rounded `log1p`. All 2³² float32 inputs give the same bits as glibc 2.41's `log1pf`, which
+  is what numpy returns on a machine without AVX-512 (glibc 2.41). For 9 of them the double result lands exactly
+  halfway between two float32 values, and a table in `cm_log1pf` corrects them;
+  `np.log1p(x.astype(np.float64)).astype(np.float32)` differs from it by 1 ulp on those 9 inputs only.
+- float64: fdlibm's result (error below 1 ulp), within 1 ulp of numpy's.
+- `log1p(-1) = -inf`; for x < -1 or x NaN the result is always the same quiet NaN; numpy's RuntimeWarning is not
+  raised.
+
+**Scope.** X or `layers[layer]` of an AnnData (not a view, not backed): a float32 or float64 CSR / CSC matrix or
+C-contiguous dense array, with `base=None`. Anything else (integer data, a `base`, `copy`, `chunked`, `obsm`) raises
+`ValueError` rather than going to scanpy silently. The default floating-point environment is assumed:
+round-to-nearest, neither flush-to-zero nor denormals-are-zero.
+
+**`normalize_total` needs no such switch.** The carmel kernel's path (CSR; float32 / float64 / int32 / int64; not a
+view; no `exclude_highly_expressed`, `obsm`, `inplace=False` or `copy=True`) never depended on the CPU: each cell's
+total is accumulated in C in double, one entry at a time in stored order (without `-ffast-math` the compiler may
+neither reorder nor vectorise that sum, and for integer counts with totals below 2⁵³ the sum is exact anyway); what
+follows is integer → float32 and double → float32 conversion and float32 division (plus one median for
+`target_sum=None`), all correctly rounded elementwise IEEE-754 operations that the SIMD width does not affect. So
+integer counts + `target_sum=1e4` + `log1p(portable=True)` is deterministic end to end. Inputs that go to scanpy are
+outside this guarantee.
+
+**Speed.** EPYC 7543, 4 threads, 10.64M float32 nonzeros: 1.17 ns per nonzero by default, 1.99 ns with
+`portable=True` (1.7×).
+
+**Self-check.** `python tests/test_portable.py`: fixed synthetic inputs (generated with integer arithmetic only) →
+the BLAKE3 of the `normalize_total` and `log1p(portable=True)` results against the values written in the test
+(needs the `blake3` package or the `b3sum` executable). It
+is meant to pass on any machine (so far it has been run on EPYC 7543 only, a CPU without AVX-512), and it also
+reports how many values this machine's own numpy `log1p` gets differently.
+`python tests/test_portable.py --all-float32` compares all 2³² float32 values with numpy's float32 `log1p` (run it
+where numpy calls a correctly rounded `log1pf`: no AVX-512, glibc 2.41).
 
 ## Install
 

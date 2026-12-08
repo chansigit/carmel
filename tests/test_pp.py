@@ -1,4 +1,6 @@
 """carmel.pp against scanpy.pp: every step must leave the same AnnData, bit for bit, for any thread count.
+highly_variable_genes is the exception: carmel takes its sums in fp64 in a fixed order, so its statistics must agree
+with scanpy's to HVG_TOL and its selection exactly (on these inputs), and be identical for any thread count.
 
 python tests/test_pp.py [file.h5ad ...]     (default: pbmc3k raw counts plus synthetic matrices)
 """
@@ -32,12 +34,22 @@ def same_matrix(a, b, what):
     )
 
 
-def same(a, b, what):
-    """The two AnnData objects (or DataFrames / tuples / arrays) are identical."""
+HVG_TOL = 1e-5
+
+
+def codes(df):
+    """Interval columns (mean_bin) as their codes: the bin edges are floats computed from the statistics."""
+    return df.assign(**{c: df[c].cat.codes for c in df if isinstance(df[c].dtype, pd.CategoricalDtype)})
+
+
+def same(a, b, what, tol=None):
+    """The two AnnData objects (or DataFrames / tuples / arrays) are identical. With tol, the float columns of var,
+    or of a DataFrame, may differ by tol (relative and absolute); everything else must still be identical."""
+    frame = dict(check_exact=True) if tol is None else dict(check_exact=False, rtol=tol, atol=tol)
     if isinstance(a, ad.AnnData):
         assert a.shape == b.shape, (what, a.shape, b.shape)
         pd.testing.assert_frame_equal(a.obs, b.obs, check_exact=True, obj=what + " obs")
-        pd.testing.assert_frame_equal(a.var, b.var, check_exact=True, obj=what + " var")
+        pd.testing.assert_frame_equal(a.var, b.var, obj=what + " var", **frame)
         same_matrix(a.X, b.X, what + " X")
         assert list(a.layers) == list(b.layers), what
         for k in a.layers:
@@ -55,16 +67,19 @@ def same(a, b, what):
         if a.raw is not None:
             same_matrix(a.raw.X, b.raw.X, what + " raw.X")
     elif isinstance(a, pd.DataFrame):
-        pd.testing.assert_frame_equal(a, b, check_exact=True, obj=what)
+        if tol is not None:
+            a, b = codes(a), codes(b)
+        pd.testing.assert_frame_equal(a, b, obj=what, **frame)
     elif isinstance(a, tuple):
         for i, (x, y) in enumerate(zip(a, b, strict=True)):
-            same(x, y, f"{what}[{i}]")
+            same(x, y, f"{what}[{i}]", tol)
     else:
         same_matrix(np.asarray(a), np.asarray(b), what)
 
 
-def run(adata, step, *args, **kw):
-    """step(scanpy) on a copy and step(carmel) on copies with 1 and 5 threads; all three must agree."""
+def run(adata, step, *args, tol=None, **kw):
+    """step(scanpy) on a copy and step(carmel) on copies with 1 and 5 threads; all three must agree. With tol, carmel
+    agrees with scanpy to tol (see same) and its two results with each other exactly."""
     ref = adata.copy()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -75,9 +90,13 @@ def run(adata, step, *args, **kw):
             r = getattr(cm.pp, step)(x, *args, num_threads=nt, **kw)
             outs.append((x, r))
     for x, r in outs:
-        same(x, ref, step)
+        same(x, ref, step, tol)
         if r_ref is not None or r is not None:
-            same(r, r_ref, step + " result")
+            same(r, r_ref, step + " result", tol)
+    if tol is not None:
+        same(outs[0][0], outs[1][0], step + ": 1 against 5 threads")
+        if outs[0][1] is not None:
+            same(outs[0][1], outs[1][1], step + " result: 1 against 5 threads")
     return ref
 
 
@@ -115,25 +134,25 @@ def pipeline(adata, name):
     run(a, "normalize_total", target_sum=1e6, key_added="sf")
     a = run(a, "normalize_total", target_sum=1e4)
     a = run(a, "log1p")
-    run(a, "highly_variable_genes", n_top_genes=500, inplace=False, subset=True)
-    run(a, "highly_variable_genes", flavor="cell_ranger", n_top_genes=500)
-    run(a, "highly_variable_genes", flavor="cell_ranger", n_top_genes=500, subset=True)
+    run(a, "highly_variable_genes", tol=HVG_TOL, n_top_genes=500, inplace=False, subset=True)
+    run(a, "highly_variable_genes", tol=HVG_TOL, flavor="cell_ranger", n_top_genes=500)
+    run(a, "highly_variable_genes", tol=HVG_TOL, flavor="cell_ranger", n_top_genes=500, subset=True)
     run(
         a,
-        "highly_variable_genes",
+        "highly_variable_genes", tol=HVG_TOL,
         min_mean=0.0125,
         max_mean=3,
         min_disp=0.5,
         subset=True,
     )
-    run(a, "highly_variable_genes", min_mean=0.0125, max_mean=3, min_disp=0.5)
+    run(a, "highly_variable_genes", tol=HVG_TOL, min_mean=0.0125, max_mean=3, min_disp=0.5)
     # batches of uneven size, as strings (scanpy makes them categorical); the small one leaves genes unexpressed
     a.obs["batch"] = np.random.default_rng(1).choice(["a", "b", "c"], a.n_obs, p=[0.6, 0.35, 0.05]).astype(str)
-    run(a, "highly_variable_genes", filter_unexpressed_genes=True, n_top_genes=500)
-    run(a, "highly_variable_genes", batch_key="batch")
-    run(a, "highly_variable_genes", batch_key="batch", n_top_genes=500, inplace=False)
-    run(a, "highly_variable_genes", batch_key="batch", flavor="cell_ranger", n_top_genes=500, subset=True)
-    run(a, "highly_variable_genes", batch_key="batch", min_mean=0.0125, max_mean=3, min_disp=0.5, subset=True)
+    run(a, "highly_variable_genes", tol=HVG_TOL, filter_unexpressed_genes=True, n_top_genes=500)
+    run(a, "highly_variable_genes", tol=HVG_TOL, batch_key="batch")
+    run(a, "highly_variable_genes", tol=HVG_TOL, batch_key="batch", n_top_genes=500, inplace=False)
+    run(a, "highly_variable_genes", tol=HVG_TOL, batch_key="batch", flavor="cell_ranger", n_top_genes=500, subset=True)
+    run(a, "highly_variable_genes", tol=HVG_TOL, batch_key="batch", min_mean=0.0125, max_mean=3, min_disp=0.5, subset=True)
     print(name, "ok")
 
 

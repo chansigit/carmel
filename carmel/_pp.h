@@ -13,11 +13,16 @@
 #ifndef CARMEL_PP_H
 #define CARMEL_PP_H
 
+#include <math.h> /* exp and expm1 in cm_cols_meanvar; INFINITY and NAN in cm_log1p, which calls no libm function */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <omp.h>
+
+#ifdef __FAST_MATH__
+#error "carmel: compile without -ffast-math (the kernels reproduce exact floating-point results)"
+#endif
 
 enum { CM_F32, CM_F64, CM_I32, CM_I64 };
 
@@ -232,49 +237,35 @@ static void cm_cols_sum(int64_t n_rows, const int64_t *ip, const void *ix, int w
     }
 }
 
-/* fast-array-utils' sparse_mean_var_minor_axis sums over the rows rows[0..n_rows) (NULL: every row), with S
- * stripes: stripe i adds the rows k = i, i + S, ... of that list in order, s += (double)v and ss += (double)(v * v)
- * (the square in the value type); then s[g] and ss[g] are 0 plus the stripes in order. x: float32 (kind CM_F32) or
- * float64. npos[g] (if not NULL): the entries of those rows with orig > 0 (orig: the data x was computed from, same
- * kind). Returns -1 when out of memory. */
-static int cm_cols_meanvar(int64_t n_rows, const int64_t *rows, const int64_t *ip, const void *ix, int w64,
-                           const void *x, const void *orig, int kind, int64_t n_cols, const int64_t *cw, int64_t S,
-                           double *s, double *ss, int64_t *npos, int threads) {
-    double *acc = calloc((size_t)S * 2 * (size_t)n_cols + 1, sizeof(double));
-    if (!acc) return -1;
-    double *as = acc, *ass = acc + (size_t)S * (size_t)n_cols;
+/* The per-gene sums highly_variable_genes needs, over the rows rows[0..n_rows) (NULL: every row): s[g] the sum of f
+ * and ss[g] the sum of f * f, in fp64, where f = expm1(x) (em nonzero: log1p data back to the normalised counts) or
+ * f = x. Each gene is summed by one thread, row after row, so the sums do not depend on the thread count; nothing is
+ * copied. expm1(x) is taken as exp(x) - 1 from 2**-10 up: glibc's exp is 1.8 times faster than its expm1 (5.2 against
+ * 9.4 ns per value) and the two agree there to 1e-12, far below the resolution of float32 data.
+ * x: float32 (kind CM_F32) or float64. npos[g] (if not NULL): the entries of those rows with x > 0. cw: cumulative
+ * entries per gene. Not scanpy's sums bit for bit (fast-array-utils adds float32 squares in stripes of cells, one per
+ * numba thread): the means and variances agree with its to about 1e-7 on float32 data. */
+static void cm_cols_meanvar(int64_t n_rows, const int64_t *rows, const int64_t *ip, const void *ix, int w64,
+                            const void *x, int kind, int64_t n_cols, const int64_t *cw, int em, double *s, double *ss,
+                            int64_t *npos, int threads) {
+    memset(s, 0, (size_t)n_cols * sizeof(double));
+    memset(ss, 0, (size_t)n_cols * sizeof(double));
     if (npos) memset(npos, 0, (size_t)n_cols * sizeof(int64_t));
+#define CM_MOMENTS                                                                                                     \
+    CM_BY_GENE({                                                                                                       \
+        const double a = v[e], f = !em ? a : a < 0x1p-10 ? expm1(a) : exp(a) - 1.0;                                    \
+        s[g] += f;                                                                                                     \
+        ss[g] += f * f;                                                                                                \
+        if (npos) npos[g] += a > 0;                                                                                    \
+    })
     if (kind == CM_F32) {
         const float *v = x;
-        CM_BY_GENE({
-            int64_t a = (k % S) * n_cols + g;
-            float f = v[e], q = f * f;
-            as[a] += (double)f;
-            ass[a] += (double)q;
-            if (npos) npos[g] += ((const float *)orig)[e] > 0;
-        })
+        CM_MOMENTS
     } else {
         const double *v = x;
-        CM_BY_GENE({
-            int64_t a = (k % S) * n_cols + g;
-            double f = v[e];
-            as[a] += f;
-            ass[a] += f * f;
-            if (npos) npos[g] += ((const double *)orig)[e] > 0;
-        })
+        CM_MOMENTS
     }
-#pragma omp parallel for num_threads(threads) schedule(static)
-    for (int64_t g = 0; g < n_cols; g++) {
-        double a = 0, b = 0;
-        for (int64_t i = 0; i < S; i++) {
-            a += as[i * n_cols + g];
-            b += ass[i * n_cols + g];
-        }
-        s[g] = a;
-        ss[g] = b;
-    }
-    free(acc);
-    return 0;
+#undef CM_MOMENTS
 }
 
 /* Entries of each kept row rows[k] (NULL: row k) in the kept genes (gid[g] >= 0). */
@@ -344,6 +335,122 @@ static void cm_unshuffle(uint8_t *dst, const uint8_t *src, int64_t n, int64_t es
     else
         for (int64_t j = 0; j < es; j++)
             for (int64_t i = 0; i < n; i++) dst[i * es + j] = src[j * n + i];
+}
+
+/* log1p for carmel.pp.log1p(portable=True): the same bits on every CPU. It uses only IEEE-754 double +, -, *, / and
+ * integer operations on the bit pattern, in a fixed order: no libm call, no table lookup, no CPU dispatch. Built
+ * without FMA contraction (-ffp-contract=off) and without -ffast-math, every operation is correctly rounded, so the
+ * result depends on the input bits alone (assuming round-to-nearest and neither flush-to-zero nor
+ * denormals-are-zero).
+ *
+ * The arithmetic is that of FreeBSD msun's s_log1p.c (fdlibm, error below 1 ulp), written differently in three
+ * places that change no bit: no floating-point exception flags are raised; the reduction of 1+x to
+ * [sqrt(2)/2, sqrt(2)) adds to the high word instead of branching; and with single nonzero (x came from a float32,
+ * so 1+x is exact and the correction term is 0) the correction term is skipped. A NaN result (x < -1, or x is NaN)
+ * is always the same quiet NaN.
+ *
+ * ====================================================
+ * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+ *
+ * Developed at SunPro, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this
+ * software is freely granted, provided that this notice
+ * is preserved.
+ * ====================================================
+ */
+static inline uint64_t cm_bits(double x) {
+    uint64_t u;
+    memcpy(&u, &x, 8);
+    return u;
+}
+
+static inline double cm_double(uint64_t u) {
+    double x;
+    memcpy(&x, &u, 8);
+    return x;
+}
+
+static inline double cm_log1p(double x, int single) {
+    static const double ln2_hi = 6.93147180369123816490e-01, /* 3fe62e42 fee00000 */
+                        ln2_lo = 1.90821492927058770002e-10, /* 3dea39ef 35793c76 */
+                        Lp1 = 6.666666666666735130e-01,      /* 3FE55555 55555593 */
+                        Lp2 = 3.999999999940941908e-01,      /* 3FD99999 9997FA04 */
+                        Lp3 = 2.857142874366239149e-01,      /* 3FD24924 94229359 */
+                        Lp4 = 2.222219843214978396e-01,      /* 3FCC71C5 1D8E78AF */
+                        Lp5 = 1.818357216161805012e-01,      /* 3FC74664 96CB03DE */
+                        Lp6 = 1.531383769920937332e-01,      /* 3FC39A09 D078C69F */
+                        Lp7 = 1.479819860511658591e-01;      /* 3FC2F112 DF3E5244 */
+    const int32_t hx = (int32_t)(cm_bits(x) >> 32), ax = hx & 0x7fffffff; /* high words of x and |x| */
+    double hfsq, f, c = 0, s, z, R, u;
+    int32_t k = 0;
+    uint32_t m = 4; /* <= 3 when |f| < 2**-20 */
+
+    if (hx < 0x3FDA827A) {                                                 /* 1+x < sqrt(2)+ */
+        if (ax >= 0x3ff00000) return x == -1.0 ? -INFINITY : NAN;          /* log1p(-1) = -inf, log1p(x < -1) = NaN */
+        if (ax < 0x3e200000) return ax < 0x3c900000 ? x : x - x * x * 0.5; /* |x| < 2**-29 */
+    }
+    if (hx >= 0x7ff00000) return x == x ? x : NAN;                  /* +inf, NaN */
+    if (hx < 0x3FDA827A && (hx > 0 || hx <= (int32_t)0xbfd2bec4)) { /* sqrt(2)/2- <= 1+x < sqrt(2)+: k = 0 */
+        f = x;
+    } else { /* 1+x = 2**k * (1+f), sqrt(2)/2 <~ 1+f <~ sqrt(2), k != 0 */
+        u = x;
+        if (hx < 0x43400000) {
+            u = 1.0 + x;
+            if (!single) { /* correction term ((1+x) - u) / u */
+                c = u >= 2.0 ? 1.0 - (u - x) : x - (u - 1.0);
+                if (c != 0) c /= u;
+            }
+        }
+        /* Add 0x3ff00000 - 0x3fe6a09e to the high word: a mantissa above that of sqrt(2) carries into the exponent.
+         * The exponent field is then k, and the mantissa bits plus 0x3fe6a09e are the high word of u / 2**k. */
+        uint64_t iu = cm_bits(u) + ((uint64_t)(0x3ff00000 - 0x3fe6a09e) << 32);
+        k = (int32_t)(iu >> 52) - 1023;
+        f = cm_double((iu & 0x000fffffffffffffull) + ((uint64_t)0x3fe6a09e << 32)) - 1.0;
+        m = ((uint32_t)(iu >> 32) & 0x000fffff) - 0x95f5fu; /* s_log1p.c's hu == 0 */
+    }
+    hfsq = 0.5 * f * f;
+    if (m <= 3) { /* |f| < 2**-20 */
+        if (f == 0) return k == 0 ? 0.0 : k * ln2_hi + (c + k * ln2_lo);
+        R = hfsq * (1.0 - 0.66666666666666666 * f);
+        return k == 0 ? f - R : k * ln2_hi - ((R - (k * ln2_lo + c)) - f);
+    }
+    s = f / (2.0 + f);
+    z = s * s;
+    R = z * (Lp1 + z * (Lp2 + z * (Lp3 + z * (Lp4 + z * (Lp5 + z * (Lp6 + z * Lp7))))));
+    /* for k = 0 (where c = 0) the same bits as s_log1p.c's f - (hfsq - s * (hfsq + R)) */
+    return k * ln2_hi - ((hfsq - (s * (hfsq + R) + (k * ln2_lo + c))) - f);
+}
+
+/* Correctly rounded float32 log1p: cm_log1p in double, then rounded to float32. Of all 2**32 float32 inputs only 9
+ * do not come out correctly rounded that way: their double result lands exactly halfway between two adjacent float32
+ * values and the tie rounds to the wrong side. tie lists those 9 inputs with the correct results
+ * (tests/test_portable.py --all-float32 compares all 2**32 inputs with a correctly rounded log1pf). */
+static inline float cm_log1pf(float x) {
+    static const uint32_t tie[9][2] = {{0x35400003, 0x353fffff}, {0x3710001b, 0x370ffff3}, {0x3efd81ad, 0x3ecdeee1},
+                                       {0x41078feb, 0x400fe5e7}, {0x65d890d3, 0x4254d1f9}, {0x6f31a8ec, 0x42845a89},
+                                       {0xb53ffffd, 0xb5400001}, {0xb70fffe5, 0xb710000d}, {0xbb0ec8c4, 0xbb0ef0a5}};
+    double r = cm_log1p((double)x, 1);
+    float y = (float)r;
+    if ((cm_bits(r) & 0x1fffffff) == 0x10000000) { /* r is halfway between two float32 values */
+        uint32_t b;
+        memcpy(&b, &x, 4);
+        for (int j = 0; j < 9; j++)
+            if (b == tie[j][0]) memcpy(&y, &tie[j][1], 4);
+    }
+    return y;
+}
+
+/* In place x[i] = log1p(x[i]): x is float32 (kind CM_F32, through cm_log1pf) or float64 (cm_log1p). */
+static void cm_log1p_inplace(void *x, int kind, int64_t n, int threads) {
+    if (kind == CM_F32) {
+        float *v = x;
+#pragma omp parallel for num_threads(threads) schedule(static)
+        for (int64_t i = 0; i < n; i++) v[i] = cm_log1pf(v[i]);
+    } else {
+        double *v = x;
+#pragma omp parallel for num_threads(threads) schedule(static)
+        for (int64_t i = 0; i < n; i++) v[i] = cm_log1p(v[i], 0);
+    }
 }
 
 #endif
