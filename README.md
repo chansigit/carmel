@@ -13,7 +13,7 @@ own C kernels; plotting is scanpy's. Every slot carmel writes is the one scanpy 
 | `tl.leiden` | [eca-leiden](https://github.com/chansigit/eca-leiden) (deterministic: same labels for any thread count) |
 | `tl.rank_genes_groups` | [eca-deg](https://github.com/chansigit/eca-deg) Wilcoxon |
 | `read_h5ad`, `read_zarr` | carmel.io: whole or partial reads, chunks decoded in parallel |
-| `pp.filter_cells`, `filter_genes`, `calculate_qc_metrics`, `normalize_total`, `log1p`, `highly_variable_genes` (seurat, cell_ranger) | carmel's C kernels: multithreaded, scanpy's results bit for bit |
+| `pp.filter_cells`, `filter_genes`, `calculate_qc_metrics`, `normalize_total`, `log1p`, `highly_variable_genes` (seurat, cell_ranger, with or without `batch_key`) | carmel's C kernels: multithreaded, scanpy's results bit for bit |
 | `pl.*`, `datasets`, HVG `seurat_v3` | scanpy |
 
 ## Reading files
@@ -46,8 +46,8 @@ worker threads straight into the output arrays; other codecs go through h5py / z
 take scanpy's arguments and leave the AnnData exactly as scanpy does: same slots, same dtypes, same floating-point
 values. Every sum is taken in the order and precision of the scanpy / scipy / numba code it replaces (`carmel/_pp.h`),
 elementwise maths is numpy's, and results do not depend on the thread count. Filters cut X and the CSR layers in one
-parallel copy instead of anndata's. Inputs the kernels do not take (dense or CSC X, views, `batch_key`, `seurat_v3`,
-`exclude_highly_expressed`, ...) go to scanpy unchanged. `python tests/test_pp.py` checks the equality.
+parallel copy instead of anndata's. Inputs the kernels do not take (dense or CSC X, views, `seurat_v3`,
+`exclude_highly_expressed`, ...) go to scanpy unchanged. With `batch_key`, each batch is read in place instead of copied. `python tests/test_pp.py` checks the equality.
 
 Same 124k-cell counts (393M nonzeros), 16 CPUs; the six steps of the pbmc3k recipe, results identical:
 
@@ -60,6 +60,7 @@ Same 124k-cell counts (393M nonzeros), 16 CPUs; the six steps of the pbmc3k reci
 | `log1p` | 0.6 s | 0.07 s |
 | `highly_variable_genes` (seurat) | 5.7 s | 1.33 s |
 | total | 41 s | 4.5 s |
+| `highly_variable_genes(batch_key=..., n_top_genes=2000)`, 27 batches: seurat / cell_ranger | 29.1 / 25.3 s | 3.37 / 2.56 s |
 
 ## Install
 

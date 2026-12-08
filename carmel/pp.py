@@ -4,13 +4,14 @@ QC, filtering, normalisation, log1p and HVG selection run on carmel's C kernels 
 results bit for bit: the same obs / var / uns entries, the same matrices, the same floating-point values. Each sum
 is taken in the order and precision scanpy's code takes it, and elementwise maths (log1p, expm1) is numpy's,
 spread over threads. Inputs the kernels do not take (dense or CSC matrices, backed or view AnnData, options such as
-``exclude_highly_expressed``, ``batch_key`` or ``flavor="seurat_v3"``) go to scanpy unchanged.
+``exclude_highly_expressed`` or ``flavor="seurat_v3"``) go to scanpy unchanged.
 
 ``pca`` and ``neighbors`` run on the eca engines.
 """
 
 import warnings
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -535,8 +536,8 @@ def highly_variable_genes(
     ----------
     adata : AnnData
         Cells x genes, log-normalised (``normalize_total`` + ``log1p``); X (or ``layers[layer]``) a float32 or
-        float64 scipy CSR matrix with canonical indices. Anything else, ``flavor="seurat_v3"``/``"seurat_v3_paper"``,
-        ``batch_key``, ``filter_unexpressed_genes=True`` and a log1p ``base`` with "seurat" go to scanpy.
+        float64 scipy CSR matrix with canonical indices. Anything else (a view, ``flavor="seurat_v3"`` /
+        ``"seurat_v3_paper"``, a log1p ``base`` with "seurat", a batch with no cells) goes to scanpy.
     layer : str or None
         Layer to use instead of X.
     n_top_genes : int or None
@@ -552,16 +553,22 @@ def highly_variable_genes(
         Keep only the highly variable genes (in place, or in the returned DataFrame).
     inplace : bool, default True
         True writes into ``adata.var``; False returns the DataFrame.
-    batch_key, filter_unexpressed_genes
-        scanpy's options; given, they go to scanpy.
+    batch_key : str or None
+        Categorical obs column (string columns are made categorical first, as scanpy does). The genes are then
+        selected in each batch separately (genes with no positive entry in a batch left out there), the statistics
+        averaged over the batches, and genes ranked by the number of batches they are selected in, ties broken by
+        the mean normalised dispersion, as in scanpy. Each batch is read in place: no per-batch copy of the matrix.
+    filter_unexpressed_genes : bool or None
+        Without ``batch_key``: leave out the genes with no positive entry (their statistics are 0).
     num_threads : int or None
         Threads; None uses every CPU of the affinity mask. Results do not depend on it.
 
     Returns
     -------
     None with ``inplace=True``: writes ``var["highly_variable"]``, ``var["means"]``, ``var["dispersions"]``,
-    ``var["dispersions_norm"]`` (float32) and ``uns["hvg"] = {"flavor": flavor}``. Otherwise the DataFrame with
-    those columns and ``mean_bin``.
+    ``var["dispersions_norm"]`` (float32), with ``batch_key`` also ``var["highly_variable_nbatches"]`` and
+    ``var["highly_variable_intersection"]``, and ``uns["hvg"] = {"flavor": flavor}``. Otherwise the DataFrame with
+    those columns (and ``mean_bin`` without ``batch_key``).
     """
     kw = dict(
         layer=layer,
@@ -581,14 +588,18 @@ def highly_variable_genes(
     )
     ok = (
         isinstance(adata, AnnData)
+        and not adata.is_view
         and flavor in ("seurat", "cell_ranger")
-        and not batch_key
-        and not filter_unexpressed_genes
         and not (flavor == "seurat" and adata.uns.get("log1p", {}).get("base") is not None)
     )
     c = _csr(_rep(adata, layer)) if ok else None
     nt = threads(num_threads)
     cols = _cols(c, adata.n_vars, nt) if c is not None and c[2].dtype in (np.float32, np.float64) else None
+    if cols is not None and batch_key:
+        adata._sanitize()  # scanpy's sanitize_anndata: string columns to categoricals
+        b = adata.obs[batch_key]
+        if not isinstance(b.dtype, pd.CategoricalDtype) or b.value_counts().min() == 0:
+            cols = None  # scanpy's errors and empty batches
     if cols is None:
         return _sc.highly_variable_genes(adata, **kw)
     import numba
@@ -602,29 +613,73 @@ def highly_variable_genes(
     if flavor == "seurat":
         v = np.empty_like(d)
         _map(lambda a, b: np.expm1(d[a:b], out=v[a:b]), len(d), nt)
-    s, ss = _core.cols_meanvar(ip, ix, v, adata.n_vars, cols[3], numba.get_num_threads(), nt)
-    del v
-    n = adata.n_obs
-    mean = s / n
-    var = ss / n - (s / n) ** 2
-    if n != 1:
-        var *= n / (n - 1)
 
-    # scanpy's _highly_variable_genes_single_batch from here on
-    mean[mean == 0] = 1e-12
-    dispersion = var / mean
-    if flavor == "seurat":
-        dispersion[dispersion == 0] = np.nan
-        dispersion = np.log(dispersion)
-        mean = np.log1p(mean)
-    df = pd.DataFrame(dict(zip(["means", "dispersions"], (mean, dispersion), strict=True)))
-    df["mean_bin"] = _get_mean_bins(df["means"], flavor, n_bins)
-    disp_stats = _get_disp_stats(df, flavor)
-    df["dispersions_norm"] = (df["dispersions"] - disp_stats["avg"]) / disp_stats["dev"]
-    df["highly_variable"] = _subset_genes(
-        adata, mean=mean, dispersion_norm=df["dispersions_norm"].to_numpy(), cutoff=cutoff
-    )
-    df.index = adata.var_names
+    def single_batch(rows, filter_unexpressed):
+        """scanpy's _highly_variable_genes_single_batch on the cells ``rows`` (None: all)."""
+        s, ss, npos = _core.cols_meanvar(ip, ix, v, d, adata.n_vars, cols[3], numba.get_num_threads(), rows, nt)
+        filt = npos >= 1 if filter_unexpressed else np.ones(adata.n_vars, bool)
+        n_removed = np.sum(~filt)
+        s, ss = s[filt], ss[filt]
+        n = adata.n_obs if rows is None else len(rows)
+        mean = s / n  # fast-array-utils' mean_var, correction=1
+        var = ss / n - (s / n) ** 2
+        if n != 1:
+            var *= n / (n - 1)
+        mean[mean == 0] = 1e-12
+        dispersion = var / mean
+        if flavor == "seurat":
+            dispersion[dispersion == 0] = np.nan
+            dispersion = np.log(dispersion)
+            mean = np.log1p(mean)
+        df = pd.DataFrame(dict(zip(["means", "dispersions"], (mean, dispersion), strict=True)))
+        df["mean_bin"] = _get_mean_bins(df["means"], flavor, n_bins)
+        disp_stats = _get_disp_stats(df, flavor)
+        df["dispersions_norm"] = (df["dispersions"] - disp_stats["avg"]) / disp_stats["dev"]
+        df["highly_variable"] = _subset_genes(
+            SimpleNamespace(n_vars=int(filt.sum())),
+            mean=mean,
+            dispersion_norm=df["dispersions_norm"].to_numpy(),
+            cutoff=cutoff,
+        )
+        df.index = adata.var_names[filt]
+        if n_removed > 0:
+            missing_hvg = pd.DataFrame(np.zeros((n_removed, len(df.columns))), columns=df.columns)
+            missing_hvg["highly_variable"] = missing_hvg["highly_variable"].astype(bool)
+            missing_hvg.index = adata.var_names[~filt]
+            df = pd.concat([df, missing_hvg]).loc[adata.var_names]
+        return df
+
+    if not batch_key:
+        df = single_batch(None, bool(filter_unexpressed_genes))
+    else:  # scanpy's _highly_variable_genes_batched
+        if filter_unexpressed_genes is False:
+            warnings.warn(
+                f"filter_unexpressed_genes is set to False, but will ignored for batch-aware {flavor=!r} HVG "
+                "computation",
+                UserWarning,
+                stacklevel=2,
+            )
+        batches = adata.obs[batch_key].cat.categories
+        df = pd.concat(
+            [single_batch(np.flatnonzero((adata.obs[batch_key] == b).to_numpy()), True) for b in batches], axis=0
+        )
+        df["highly_variable"] = df["highly_variable"].astype(int)
+        df = df.groupby(df.index, observed=True).agg(
+            dict(means="mean", dispersions="mean", dispersions_norm="mean", highly_variable="sum")
+        )
+        df["highly_variable_nbatches"] = df["highly_variable"]
+        df["highly_variable_intersection"] = df["highly_variable_nbatches"] == len(batches)
+        if isinstance(cutoff, int):
+            df_orig_ind = adata.var.index.copy()
+            df.sort_values(
+                ["highly_variable_nbatches", "dispersions_norm"], ascending=False, na_position="last", inplace=True
+            )
+            df["highly_variable"] = np.arange(df.shape[0]) < cutoff
+            df = df.loc[df_orig_ind]
+        else:
+            df["dispersions_norm"] = df["dispersions_norm"].fillna(0)
+            df["highly_variable"] = cutoff.in_bounds(df["means"], df["dispersions_norm"])
+    del v
 
     if not inplace:
         return df.loc[df["highly_variable"]] if subset else df
@@ -633,6 +688,9 @@ def highly_variable_genes(
     adata.var["means"] = df["means"]
     adata.var["dispersions"] = df["dispersions"]
     adata.var["dispersions_norm"] = df["dispersions_norm"].astype(np.float32)
+    if batch_key is not None:
+        adata.var["highly_variable_nbatches"] = df["highly_variable_nbatches"]
+        adata.var["highly_variable_intersection"] = df["highly_variable_intersection"]
     if subset:
         _subset(adata, nt, var=df["highly_variable"].to_numpy())
     return None

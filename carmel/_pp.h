@@ -196,24 +196,28 @@ static inline int64_t cm_lower(const void *ix, int w64, int64_t b, int64_t e, in
     return b;
 }
 
-/* Loop over the entries of the thread's genes [g0, g1), row by row (indices canonical). */
+/* Loop over the entries of the thread's genes [g0, g1), row r = rows[k] (rows NULL: r = k) for k < n_rows in order
+ * (indices canonical). */
 #define CM_BY_GENE(...)                                                                                              \
     _Pragma("omp parallel num_threads(threads)") {                                                                    \
         int64_t g0, g1;                                                                                               \
         cm_range(cw, n_cols, omp_get_thread_num(), omp_get_num_threads(), &g0, &g1);                                  \
         if (g0 < g1)                                                                                                  \
-            for (int64_t r = 0; r < n_rows; r++)                                                                      \
+            for (int64_t k = 0; k < n_rows; k++) {                                                                    \
+                const int64_t r = rows ? rows[k] : k;                                                                 \
                 for (int64_t e = cm_lower(ix, w64, ip[r], ip[r + 1], g0); e < ip[r + 1]; e++) {                       \
                     int64_t g = cm_ix(ix, w64, e);                                                                    \
                     if (g >= g1) break;                                                                               \
                     __VA_ARGS__                                                                                       \
                 }                                                                                                     \
+            }                                                                                                         \
     }
 
 /* scipy's x.sum(axis=0) into out (zeroed; float, double, or int64 for the integer kinds): each gene's sum in the
  * value type, in row order. cw: cumulative entries per gene. */
 static void cm_cols_sum(int64_t n_rows, const int64_t *ip, const void *ix, int w64, const void *x, int kind,
                         int64_t n_cols, const int64_t *cw, void *out, int threads) {
+    const int64_t *rows = NULL;
     if (kind == CM_F32) {
         float *o = out;
         const float *v = x;
@@ -228,29 +232,35 @@ static void cm_cols_sum(int64_t n_rows, const int64_t *ip, const void *ix, int w
     }
 }
 
-/* fast-array-utils' sparse_mean_var_minor_axis sums, with S stripes: stripe i adds rows i, i + S, ... in order,
- * s += (double)v and ss += (double)(v * v) (the square in the value type); then s[g] and ss[g] are 0 plus the stripes
- * in order. v: float32 (kind CM_F32) or float64. Returns -1 when out of memory. */
-static int cm_cols_meanvar(int64_t n_rows, const int64_t *ip, const void *ix, int w64, const void *x, int kind,
-                           int64_t n_cols, const int64_t *cw, int64_t S, double *s, double *ss, int threads) {
+/* fast-array-utils' sparse_mean_var_minor_axis sums over the rows rows[0..n_rows) (NULL: every row), with S
+ * stripes: stripe i adds the rows k = i, i + S, ... of that list in order, s += (double)v and ss += (double)(v * v)
+ * (the square in the value type); then s[g] and ss[g] are 0 plus the stripes in order. x: float32 (kind CM_F32) or
+ * float64. npos[g] (if not NULL): the entries of those rows with orig > 0 (orig: the data x was computed from, same
+ * kind). Returns -1 when out of memory. */
+static int cm_cols_meanvar(int64_t n_rows, const int64_t *rows, const int64_t *ip, const void *ix, int w64,
+                           const void *x, const void *orig, int kind, int64_t n_cols, const int64_t *cw, int64_t S,
+                           double *s, double *ss, int64_t *npos, int threads) {
     double *acc = calloc((size_t)S * 2 * (size_t)n_cols + 1, sizeof(double));
     if (!acc) return -1;
     double *as = acc, *ass = acc + (size_t)S * (size_t)n_cols;
+    if (npos) memset(npos, 0, (size_t)n_cols * sizeof(int64_t));
     if (kind == CM_F32) {
         const float *v = x;
         CM_BY_GENE({
-            int64_t k = (r % S) * n_cols + g;
+            int64_t a = (k % S) * n_cols + g;
             float f = v[e], q = f * f;
-            as[k] += (double)f;
-            ass[k] += (double)q;
+            as[a] += (double)f;
+            ass[a] += (double)q;
+            if (npos) npos[g] += ((const float *)orig)[e] > 0;
         })
     } else {
         const double *v = x;
         CM_BY_GENE({
-            int64_t k = (r % S) * n_cols + g;
+            int64_t a = (k % S) * n_cols + g;
             double f = v[e];
-            as[k] += f;
-            ass[k] += f * f;
+            as[a] += f;
+            ass[a] += f * f;
+            if (npos) npos[g] += ((const double *)orig)[e] > 0;
         })
     }
 #pragma omp parallel for num_threads(threads) schedule(static)

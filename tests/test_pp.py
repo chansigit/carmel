@@ -127,6 +127,13 @@ def pipeline(adata, name):
         subset=True,
     )
     run(a, "highly_variable_genes", min_mean=0.0125, max_mean=3, min_disp=0.5)
+    # batches of uneven size, as strings (scanpy makes them categorical); the small one leaves genes unexpressed
+    a.obs["batch"] = np.random.default_rng(1).choice(["a", "b", "c"], a.n_obs, p=[0.6, 0.35, 0.05]).astype(str)
+    run(a, "highly_variable_genes", filter_unexpressed_genes=True, n_top_genes=500)
+    run(a, "highly_variable_genes", batch_key="batch")
+    run(a, "highly_variable_genes", batch_key="batch", n_top_genes=500, inplace=False)
+    run(a, "highly_variable_genes", batch_key="batch", flavor="cell_ranger", n_top_genes=500, subset=True)
+    run(a, "highly_variable_genes", batch_key="batch", min_mean=0.0125, max_mean=3, min_disp=0.5, subset=True)
     print(name, "ok")
 
 
