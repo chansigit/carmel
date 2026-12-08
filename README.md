@@ -1,5 +1,7 @@
 # carmel
 
+**C**-**A**ccelerated **R**NA **M**atrix **E**ngine and **L**ibrary.
+
 A minimal scanpy-like single-cell toolkit on AnnData. The core steps run on the ECA engines; QC, normalisation, HVG
 selection and plotting are scanpy's. Every slot carmel writes is the one scanpy writes, so `sc.pl` / `sc.get` read it.
 
