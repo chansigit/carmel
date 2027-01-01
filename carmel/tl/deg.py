@@ -27,17 +27,27 @@ def fast_two_group_deg(adata, label_col, lst1, lst2, *, n_threads=None, device="
     from .._util import canonical, device_arg, threads
 
     lab = adata.obs[label_col]
-    codes = np.where(lab.isin(lst1), 0, np.where(lab.isin(lst2), 1, -1)).astype(np.int32)
-    r = eca_deg.wilcoxon(canonical(adata.X), codes, [(0, 1)], tie_correct=False, n_threads=threads(n_threads),
-                         device=device_arg(device, "tl.fast_two_group_deg"))
-    res = pd.DataFrame({
-        'gene': adata.var_names,
-        'log2FC': r.logfc[0],
-        'pct.1': r.pct1[0],
-        'pct.2': r.pct2[0],
-        'pval': r.pvals[0],
-        'padj': r.pvals_adj[0]
-    }).sort_values('padj', kind='stable')
+    codes = np.where(lab.isin(lst1), 0, np.where(lab.isin(lst2), 1, -1)).astype(
+        np.int32
+    )
+    r = eca_deg.wilcoxon(
+        canonical(adata.X),
+        codes,
+        [(0, 1)],
+        tie_correct=False,
+        n_threads=threads(n_threads),
+        device=device_arg(device, "tl.fast_two_group_deg"),
+    )
+    res = pd.DataFrame(
+        {
+            "gene": adata.var_names,
+            "log2FC": r.logfc[0],
+            "pct.1": r.pct1[0],
+            "pct.2": r.pct2[0],
+            "pval": r.pvals[0],
+            "padj": r.pvals_adj[0],
+        }
+    ).sort_values("padj", kind="stable")
     return res
 
 
@@ -50,8 +60,8 @@ def compute_nested_deg_df(
     method="wilcoxon",
     min_cells=10,
     compute_pct=True,
-    expr_layer=None,      # e.g. "log1p" or "counts"; None -> adata.X
-    expr_threshold=0.0,   # > threshold means "expressed"
+    expr_layer=None,  # e.g. "log1p" or "counts"; None -> adata.X
+    expr_threshold=0.0,  # > threshold means "expressed"
 ):
     """
     Compute within-cluster differential expression between two conditions, and
@@ -182,8 +192,8 @@ def compute_nested_deg_df(
 
         if compute_pct:
             X = _get_X(adata_c)
-            mask_t = (adata_c.obs[condition_key].to_numpy() == target_condition)
-            mask_r = (adata_c.obs[condition_key].to_numpy() == reference_condition)
+            mask_t = adata_c.obs[condition_key].to_numpy() == target_condition
+            mask_r = adata_c.obs[condition_key].to_numpy() == reference_condition
 
             pct_t_all = _pct_expressing(X, mask_t, expr_threshold)
             pct_r_all = _pct_expressing(X, mask_r, expr_threshold)
@@ -209,14 +219,20 @@ def compute_nested_deg_df(
     return pd.concat(all_degs, ignore_index=True)
 
 
-def clip_logfc_in_nested_deg_df(df, logfc_col='logfc', cluster_col='cluster', quantile=0.95):
-    """
-    按 Cluster 对 logfc 进行分位数裁剪 (Clipping)
+def clip_logfc_in_nested_deg_df(
+    df, logfc_col="logfc", cluster_col="cluster", quantile=0.95
+):
+    """Clip each cluster's log fold changes at quantiles of its own values.
+
+    Per cluster: positive values are capped at their ``quantile`` quantile, negative ones at the ``1 - quantile``
+    quantile of the negatives; a side whose values stay within +-1 is not clipped.
+
+    Returns
+    -------
+    A copy of ``df`` with ``logfc_col`` clipped; every other column and the row order are kept.
     """
 
-    def _apply_clip(group):
-        lfc = group[logfc_col]
-
+    def _clip(lfc):
         # --- 计算 Max Clip (正数部分) ---
         max_val = lfc.max()
         if max_val <= 1:
@@ -229,32 +245,31 @@ def clip_logfc_in_nested_deg_df(df, logfc_col='logfc', cluster_col='cluster', qu
         # --- 计算 Min Clip (负数部分) ---
         min_val = lfc.min()
         if min_val >= -1:
-            min_clip = -1 # 设置为-1，因为原值都比-1大，实际上不会发生裁剪
+            min_clip = -1  # 设置为-1，因为原值都比-1大，实际上不会发生裁剪
         else:
             neg_vals = lfc[lfc < 0]
             # 如果存在负值则计算5分位数，否则默认-1
-            min_clip = neg_vals.quantile(1-quantile) if not neg_vals.empty else -1
+            min_clip = neg_vals.quantile(1 - quantile) if not neg_vals.empty else -1
 
-        # 执行裁剪并返回
-        group[logfc_col] = lfc.clip(lower=min_clip, upper=max_clip)
-        return group
+        return lfc.clip(lower=min_clip, upper=max_clip)
 
-    # 使用 groupby 并在组内应用逻辑
-    # group_keys=False 确保返回的索引与原数据框一致
-    return df.groupby(cluster_col, group_keys=False).apply(_apply_clip)
+    # transform on the one column: groupby().apply() drops the grouping column under pandas 3 (include_groups=False)
+    out = df.copy()
+    out[logfc_col] = df.groupby(cluster_col, dropna=False)[logfc_col].transform(_clip)
+    return out
 
 
 def generate_highlight_dict(
     deg_df,
-    strategies=['topn'],
-    cluster_key='cluster',
+    strategies=["topn"],
+    cluster_key="cluster",
     top_n=5,
     k=3,
     ktimes_poscut=1.0,
     ktimes_negcut=-1.0,
     manual_genes=None,
     exclude_genes=None,
-    exclude_regex=None
+    exclude_regex=None,
 ):
     r"""
     根据多种策略生成每个 Cluster 需要 highlight 的基因字典，支持正则表达式排除。
@@ -281,36 +296,40 @@ def generate_highlight_dict(
 
     # --- 1. 选取逻辑 (Population Phase) ---
 
-    if 'manual' in strategies and manual_genes:
+    if "manual" in strategies and manual_genes:
         manual_set = set(manual_genes)
         for cluster in clusters:
-            subset_genes = set(deg_df[deg_df[cluster_key] == cluster]['gene'])
+            subset_genes = set(deg_df[deg_df[cluster_key] == cluster]["gene"])
             highlight_dict[cluster].update(manual_set.intersection(subset_genes))
 
-    if 'ktimes' in strategies:
+    if "ktimes" in strategies:
         # 严格依据阈值判断共同响应
-        up_df = deg_df[deg_df['logfc'] >= ktimes_poscut]
-        up_counts = up_df['gene'].value_counts()
+        up_df = deg_df[deg_df["logfc"] >= ktimes_poscut]
+        up_counts = up_df["gene"].value_counts()
         ktimes_up_genes = set(up_counts[up_counts >= k].index)
 
-        down_df = deg_df[deg_df['logfc'] <= ktimes_negcut]
-        down_counts = down_df['gene'].value_counts()
+        down_df = deg_df[deg_df["logfc"] <= ktimes_negcut]
+        down_counts = down_df["gene"].value_counts()
         ktimes_down_genes = set(down_counts[down_counts >= k].index)
 
         for cluster in clusters:
             cluster_subset = deg_df[deg_df[cluster_key] == cluster]
-            current_up = set(cluster_subset[cluster_subset['logfc'] >= ktimes_poscut]['gene'])
+            current_up = set(
+                cluster_subset[cluster_subset["logfc"] >= ktimes_poscut]["gene"]
+            )
             highlight_dict[cluster].update(ktimes_up_genes.intersection(current_up))
 
-            current_down = set(cluster_subset[cluster_subset['logfc'] <= ktimes_negcut]['gene'])
+            current_down = set(
+                cluster_subset[cluster_subset["logfc"] <= ktimes_negcut]["gene"]
+            )
             highlight_dict[cluster].update(ktimes_down_genes.intersection(current_down))
 
-    if 'topn' in strategies:
+    if "topn" in strategies:
         for cluster in clusters:
             subset = deg_df[deg_df[cluster_key] == cluster]
             # 选取 logFC 极值基因
-            top_up = subset.nlargest(top_n, 'logfc')['gene'].tolist()
-            top_down = subset.nsmallest(top_n, 'logfc')['gene'].tolist()
+            top_up = subset.nlargest(top_n, "logfc")["gene"].tolist()
+            top_down = subset.nsmallest(top_n, "logfc")["gene"].tolist()
             highlight_dict[cluster].update(top_up + top_down)
 
     # --- 2. 排除逻辑 (Exclusion Phase: Regex & List) ---

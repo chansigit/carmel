@@ -33,3 +33,27 @@ def test_unsorted_indices():
     u, s = _unsorted()
     pd.testing.assert_frame_equal(cm.tl.fast_two_group_deg(u, "g", ["a"], ["b"]),
                                   cm.tl.fast_two_group_deg(s, "g", ["a"], ["b"]))
+
+
+def test_clip_logfc_keeps_every_column():
+    """clip_logfc_in_nested_deg_df: the cluster column survives pandas 3 (groupby().apply() dropped it), rows stay in
+    order, the input is not changed, and each cluster is clipped at its own quantiles"""
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({
+        "gene": [f"g{i}" for i in range(300)],
+        "cluster": rng.choice(["0", "1", "2"], 300),
+        "logfc": rng.normal(scale=4, size=300),
+        "pval": rng.uniform(size=300),
+    })
+    df.loc[df.cluster == "2", "logfc"] = rng.uniform(-0.9, 0.9, (df.cluster == "2").sum())  # within +-1: not clipped
+    before = df.copy()
+    out = cm.tl.clip_logfc_in_nested_deg_df(df)
+    pd.testing.assert_frame_equal(df, before)
+    assert out.columns.tolist() == df.columns.tolist() and out.index.equals(df.index)
+    pd.testing.assert_frame_equal(out.drop(columns="logfc"), df.drop(columns="logfc"))
+    for c, g in df.groupby("cluster"):
+        lfc = g.logfc
+        hi = lfc[lfc > 0].quantile(0.95) if lfc.max() > 1 else 1
+        lo = lfc[lfc < 0].quantile(1 - 0.95) if lfc.min() < -1 else -1
+        assert np.array_equal(out.logfc[g.index], lfc.clip(lo, hi)), c
+    assert np.array_equal(out.logfc[df.cluster == "2"], df.logfc[df.cluster == "2"])
