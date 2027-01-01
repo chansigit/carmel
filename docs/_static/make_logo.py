@@ -21,8 +21,9 @@ FONT = (
 TOP = "C-ACCELERATED RNA MATRIX ENGINE AND LIBRARY"
 BOTTOM = "EST. 2026"
 S, C = 960, 480  # canvas, centre
-R_OUT, R_IN = 468, 312  # rope rings
-R_SCENE = 300
+R_OUT, R_IN = 468, 360  # rope rings: the lettering band between them
+R_ART = 300  # the scene is drawn for this radius ...
+R_SCENE = 348  # ... and scaled up to this one
 INK, CREAM, GOLD = "#161616", "#f7f0dc", "#c9a13b"
 rnd = random.Random(7)
 out = []
@@ -283,19 +284,20 @@ add(
     f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {S} {S}" width="{S}" height="{S}">'
 )
 add(
-    f'<defs><clipPath id="scene"><circle cx="{C}" cy="{C}" r="{R_SCENE}"/></clipPath></defs>'
+    f'<defs><clipPath id="scene"><circle cx="{C}" cy="{C}" r="{R_ART}"/></clipPath></defs>'
 )
 add(
     f'<circle cx="{C}" cy="{C}" r="{R_OUT + 10}" fill="{CREAM}" stroke="{INK}" stroke-width="3"/>'
 )
-add(f'<g clip-path="url(#scene)">{"".join(scene)}</g>')
+k = R_SCENE / R_ART
+add(f'<g transform="translate({C} {C}) scale({k:.4f}) translate({-C} {-C})"><g clip-path="url(#scene)">{"".join(scene)}</g></g>')
 add(
     f'<circle cx="{C}" cy="{C}" r="{R_SCENE}" fill="none" stroke="{INK}" stroke-width="3"/>'
 )
 add(rope(R_OUT, 14))
 add(rope(R_IN, 14))
-add(arc_text(TOP, 362, 80, 290, -90, True))
-add(arc_text(BOTTOM, 410, 24, 40, 90, False))
+add(arc_text(TOP, 388, 56, 290, -90, True))
+add(arc_text(BOTTOM, 437, 20, 40, 90, False))
 add("</svg>")
 
 here = Path(__file__).parent
