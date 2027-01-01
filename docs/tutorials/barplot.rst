@@ -1,7 +1,7 @@
 Stacked Bar Plot
 ================
 
-:func:`~sjanpy.pl.barplot.plot_stacked_bar_repel` creates stacked bar plots
+:func:`~carmel.pl.barplot.plot_stacked_bar_repel` creates stacked bar plots
 with intelligent label placement for visualizing cell type composition.
 
 Preparing data
@@ -34,7 +34,7 @@ Show proportions per cell type:
 
 .. code-block:: python
 
-   from sjanpy.pl import plot_stacked_bar_repel
+   from carmel.pl import plot_stacked_bar_repel
 
    plot_stacked_bar_repel(
        obs_df,

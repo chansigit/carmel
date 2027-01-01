@@ -1,37 +1,37 @@
-Plotting (``sjanpy.pl``)
+Plotting (``carmel.pl``)
 =========================
 
 Embedding
 ---------
 
-.. automodule:: sjanpy.pl.embedding
+.. automodule:: carmel.pl.embedding
    :members:
    :undoc-members:
 
 Dot Plot
 --------
 
-.. automodule:: sjanpy.pl.dotplot
+.. automodule:: carmel.pl.dotplot
    :members:
    :undoc-members:
 
 Bar Plot
 --------
 
-.. automodule:: sjanpy.pl.barplot
+.. automodule:: carmel.pl.barplot
    :members:
    :undoc-members:
 
 Volcano Plot
 ------------
 
-.. automodule:: sjanpy.pl.volcano
+.. automodule:: carmel.pl.volcano
    :members:
    :undoc-members:
 
 Nebulosa Density
 ----------------
 
-.. automodule:: sjanpy.pl.nebulosa
+.. automodule:: carmel.pl.nebulosa
    :members:
    :undoc-members:

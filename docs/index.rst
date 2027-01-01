@@ -1,18 +1,17 @@
-sjanpy
+carmel
 ======
 
-**Subjacent Analysis Toolkits for Single-Cell Omics in Python**
+**C-Accelerated RNA Matrix Engine and Library**
 
-A collection of visualization and analysis utilities for single-cell RNA-seq
-workflows. Built on top of `Scanpy <https://scanpy.readthedocs.io/>`_ and
-`AnnData <https://anndata.readthedocs.io/>`_.
+A scanpy-like single-cell toolkit on `AnnData <https://anndata.readthedocs.io/>`_: the core steps run on the eca
+engines and preprocessing on carmel's own C kernels, with the results of
+`Scanpy <https://scanpy.readthedocs.io/>`_. carmel was sjanpy until 2026-12; these pages document the modules it
+took over from sjanpy (the README covers the rest):
 
-sjanpy follows the Scanpy subpackage convention:
-
-- **sjanpy.pl** -- Plotting: embeddings, dotplots, bar plots, volcano plots, Nebulosa density
-- **sjanpy.tl** -- Tools: differential expression analysis, Pearson residuals normalization
-- **sjanpy.pp** -- Preprocessing: gene filtering, stratified splitting, HVG selection
-- **sjanpy.ml** -- Machine Learning: h5ad I/O, standardization, dataset building (safetensors/pt), GPU/streaming datasets
+- **carmel.pl** -- Plotting: embeddings, dotplots, bar plots, volcano plots, Nebulosa density
+- **carmel.tl** -- Tools: differential expression (eca-deg), Pearson residuals normalization
+- **carmel.pp** -- Preprocessing: gene filtering, stratified splitting, HVG selection
+- **carmel.ml** -- (deprecated) Machine Learning: h5ad I/O, standardization, dataset building (safetensors/pt), GPU/streaming datasets
 
 .. toctree::
    :maxdepth: 2

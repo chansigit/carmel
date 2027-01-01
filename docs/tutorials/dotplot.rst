@@ -1,7 +1,7 @@
 Dot Plot
 ========
 
-sjanpy provides two dot plot styles: a rectangular dot plot with hierarchical
+carmel provides two dot plot styles: a rectangular dot plot with hierarchical
 clustering and dendrograms, and a fan-shaped polar dot plot.
 
 Preparing data
@@ -39,7 +39,7 @@ Complex dot plot with clustering
 
 .. code-block:: python
 
-   from sjanpy.pl import complex_dotplot
+   from carmel.pl import complex_dotplot
 
    complex_dotplot(
        adata,
@@ -80,11 +80,11 @@ Override clustering with explicit order:
 Preparing data with filtering
 ------------------------------
 
-Use :func:`~sjanpy.pl.dotplot.get_dotplot_df` to filter low-expression genes:
+Use :func:`~carmel.pl.dotplot.get_dotplot_df` to filter low-expression genes:
 
 .. code-block:: python
 
-   from sjanpy.pl import get_dotplot_df
+   from carmel.pl import get_dotplot_df
 
    df = get_dotplot_df(
        adata,
@@ -99,11 +99,11 @@ Use :func:`~sjanpy.pl.dotplot.get_dotplot_df` to filter low-expression genes:
 Fan-shaped dot plot
 -------------------
 
-Use :func:`~sjanpy.pl.dotplot.fan_dotplot` for a polar layout:
+Use :func:`~carmel.pl.dotplot.fan_dotplot` for a polar layout:
 
 .. code-block:: python
 
-   from sjanpy.pl import fan_dotplot
+   from carmel.pl import fan_dotplot
 
    fan_dotplot(
        df,

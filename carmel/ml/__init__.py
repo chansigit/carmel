@@ -1,3 +1,12 @@
+"""Deprecated: sjanpy's ML data utilities (h5ad I/O, dataset builder, torch datasets, embedding metrics).
+
+Kept for existing pipelines; no longer developed. Needs the ``ml`` extra (torch, h5py, safetensors).
+"""
+
+import warnings
+
+warnings.warn("carmel.ml is deprecated and no longer developed", DeprecationWarning, stacklevel=2)
+
 from .build_dataset import (
     # Gene filtering
     load_gene_list,

@@ -839,7 +839,7 @@ def scib_metrics(
 
     Example::
 
-        from sjanpy.ml.eval import load_latent, load_split_obs, scib_metrics
+        from carmel.ml.eval import load_latent, load_split_obs, scib_metrics
 
         latent = load_latent("outputs/my_run")
         obs = load_split_obs("data/ds_skin")

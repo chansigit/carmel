@@ -1,30 +1,30 @@
-Machine Learning (``sjanpy.ml``)
+Machine Learning (``carmel.ml``)
 =================================
 
 h5ad I/O
 --------
 
-.. automodule:: sjanpy.ml.h5ad_io
+.. automodule:: carmel.ml.h5ad_io
    :members:
    :undoc-members:
 
 Standardization
 ---------------
 
-.. automodule:: sjanpy.ml.standardize
+.. automodule:: carmel.ml.standardize
    :members:
    :undoc-members:
 
 Dataset Building
 ----------------
 
-.. automodule:: sjanpy.ml.build_dataset
+.. automodule:: carmel.ml.build_dataset
    :members:
    :undoc-members:
 
 Dataset Classes
 ---------------
 
-.. automodule:: sjanpy.ml.dataset
+.. automodule:: carmel.ml.dataset
    :members:
    :undoc-members:

@@ -1,19 +1,19 @@
 Volcano and Jitter Plots
 =========================
 
-sjanpy provides two plotting functions for visualizing differential expression
+carmel provides two plotting functions for visualizing differential expression
 results: a volcano plot and a per-cluster jitter plot with gene highlights.
 
 Preparing DEG results
 ---------------------
 
 These plots consume DataFrames produced by the DEG computation functions in
-``sjanpy.tl``. Here we use PBMC 3k as an example:
+``carmel.tl``. Here we use PBMC 3k as an example:
 
 .. code-block:: python
 
    import scanpy as sc
-   from sjanpy.tl import fast_two_group_deg
+   from carmel.tl import fast_two_group_deg
 
    adata = sc.datasets.pbmc3k_processed()
 
@@ -31,7 +31,7 @@ Volcano plot
 
 .. code-block:: python
 
-   from sjanpy.pl import plot_volcano
+   from carmel.pl import plot_volcano
 
    plot_volcano(
        deg_results,
@@ -48,13 +48,13 @@ log fold-change and adjusted p-value thresholds. Dashed lines show the cutoffs.
 Cluster-level jitter plot
 --------------------------
 
-When using :func:`~sjanpy.tl.deg.compute_nested_deg_df` to compute DEGs within
+When using :func:`~carmel.tl.deg.compute_nested_deg_df` to compute DEGs within
 each cluster, visualize results with a jitter plot:
 
 .. code-block:: python
 
-   from sjanpy.tl import compute_nested_deg_df, generate_highlight_dict
-   from sjanpy.pl import plot_cluster_deg_jitter_highlight
+   from carmel.tl import compute_nested_deg_df, generate_highlight_dict
+   from carmel.pl import plot_cluster_deg_jitter_highlight
 
    # Compute within-cluster DEGs (requires a condition column)
    # For demonstration, assume adata.obs has a 'condition' column

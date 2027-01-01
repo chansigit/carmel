@@ -1,46 +1,24 @@
 Installation
 ============
 
-From source
------------
+carmel compiles a small C extension (a C compiler with OpenMP, Cython and numpy); the eca engines come from PyPI.
 
 .. code-block:: bash
 
-   git clone https://github.com/chansigit/sjanpy.git
-   cd sjanpy
-   pip install .
+   pip install git+https://github.com/chansigit/carmel
 
-For ML pipeline support (``sjanpy.ml``):
+``carmel.ml`` (deprecated) needs the ``ml`` extra (torch, h5py, safetensors):
 
 .. code-block:: bash
 
-   pip install ".[ml]"
+   pip install "carmel[ml] @ git+https://github.com/chansigit/carmel"
 
 For development:
 
 .. code-block:: bash
 
+   git clone https://github.com/chansigit/carmel.git
+   cd carmel
    pip install -e ".[dev]"
 
-Dependencies
-------------
-
-sjanpy requires Python >= 3.8 and the following packages:
-
-- numpy
-- pandas
-- scipy
-- matplotlib
-- seaborn
-- scanpy
-- anndata
-- adjustText
-- statsmodels
-- scikit-learn
-- plotly
-
-Optional (for ``sjanpy.ml``):
-
-- torch
-- h5py
-- safetensors
+carmel needs Python >= 3.11.

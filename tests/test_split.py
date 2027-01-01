@@ -1,10 +1,10 @@
-"""Tests for sjanpy.pp.split — stratified train/val/test splitting."""
+"""Tests for carmel.pp.split — stratified train/val/test splitting."""
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from sjanpy.pp.split import stratified_split
+from carmel.pp.split import stratified_split
 
 
 # ---------------------------------------------------------------------------

@@ -1,12 +1,14 @@
-"""Tests for sjanpy.ml.standardize."""
+"""Tests for carmel.ml.standardize."""
 
 import anndata as ad
 import numpy as np
 import pandas as pd
 import pytest
 
-from sjanpy.ml.standardize import build_standardized_obs, build_standardized_h5ads
-from sjanpy.ml.h5ad_io import read_obs, read_var
+pytest.importorskip("torch")  # carmel.ml needs the ml extra
+
+from carmel.ml.standardize import build_standardized_obs, build_standardized_h5ads
+from carmel.ml.h5ad_io import read_obs, read_var
 
 
 # ---------------------------------------------------------------------------
@@ -241,7 +243,7 @@ class TestBuildStandardizedH5ads:
 class TestNormalizeCsr:
     def test_matches_scanpy_normalization(self):
         """Verify _normalize_csr matches scanpy's normalize_total + log1p."""
-        from sjanpy.ml.standardize import _normalize_csr
+        from carmel.ml.standardize import _normalize_csr
         import scanpy as sc
         from scipy.sparse import csr_matrix
 
@@ -261,7 +263,7 @@ class TestNormalizeCsr:
 
     def test_zero_rows_handled(self):
         """Rows with all zeros should produce all-zero output (not NaN/inf)."""
-        from sjanpy.ml.standardize import _normalize_csr
+        from carmel.ml.standardize import _normalize_csr
         from scipy.sparse import csr_matrix
 
         # Row 1 is all zeros

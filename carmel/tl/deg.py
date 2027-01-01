@@ -3,68 +3,38 @@ import re
 import numpy as np
 import pandas as pd
 import scanpy as sc
-from scipy import stats, sparse
-from scipy.sparse import issparse
-from statsmodels.stats.multitest import multipletests
+from scipy import sparse
+
+from . import rank_genes_groups
 
 
-def fast_two_group_deg(adata, label_col, lst1, lst2):
+def fast_two_group_deg(adata, label_col, lst1, lst2, *, n_threads=None):
+    """Wilcoxon rank-sum test, computed by eca-deg, of the cells whose ``label_col`` is in ``lst1`` against those
+    in ``lst2``.
+
+    ``adata.X`` must be log-normalised and non-negative. The test is scanpy's (normal approximation, no tie or
+    continuity correction); sjanpy's version ran a Welch t-test.
+
+    Returns
+    -------
+    pandas.DataFrame sorted by ``padj``: ``gene``, ``log2FC`` (scanpy's: log2 of the ratio of the expm1 means),
+    ``pct.1``, ``pct.2``, ``pval``, ``padj`` (Benjamini-Hochberg).
     """
-    High-speed DEG calculation using vectorized operations.
-    Focuses on raw matrix extraction and batch statistics.
-    """
-    # 1. Get indices for both groups
-    idx1 = np.where(adata.obs[label_col].isin(lst1))[0]
-    idx2 = np.where(adata.obs[label_col].isin(lst2))[0]
+    import eca_deg
 
-    # 2. Extract Data (avoiding adata subsetting overhead)
-    # Using .X for speed; ensure adata.X is normalized/log-transformed as expected
-    X1 = adata.X[idx1, :]
-    X2 = adata.X[idx2, :]
+    from .._util import threads
 
-    # 3. Vectorized Percentage Calculation
-    if issparse(adata.X):
-        pct1 = np.array((X1 > 0).mean(axis=0)).flatten()
-        pct2 = np.array((X2 > 0).mean(axis=0)).flatten()
-        # Convert to dense for stats if memory allows, or use sparse-friendly stats
-        m1 = np.array(X1.mean(axis=0)).flatten()
-        m2 = np.array(X2.mean(axis=0)).flatten()
-        v1 = np.array(X1.power(2).mean(axis=0)).flatten() - m1**2
-        v2 = np.array(X2.power(2).mean(axis=0)).flatten() - m2**2
-    else:
-        pct1 = (X1 > 0).mean(axis=0)
-        pct2 = (X2 > 0).mean(axis=0)
-        m1 = X1.mean(axis=0)
-        m2 = X2.mean(axis=0)
-        v1 = X1.var(axis=0)
-        v2 = X2.var(axis=0)
-
-    # 4. Calculate Log2FC (Assuming data is already log-transformed)
-    # If data is log1p transformed: log2FC = (m1 - m2) / log(2)
-    log2FC = (m1 - m2) / np.log(2)
-
-    # 5. Fast Welch's T-Test (Vectorized)
-    # This is much faster than Wilcoxon for large datasets
-    with np.errstate(divide='ignore', invalid='ignore'):
-        t_stat = (m1 - m2) / np.sqrt(v1/len(idx1) + v2/len(idx2))
-        df = (v1/len(idx1) + v2/len(idx2))**2 / (
-            (v1/len(idx1))**2 / (len(idx1)-1) + (v2/len(idx2))**2 / (len(idx2)-1)
-        )
-        pvals = stats.t.sf(np.abs(t_stat), df) * 2
-        pvals = np.nan_to_num(pvals, nan=1.0)
-
-    # 6. Multiple Testing Correction
-    padj = multipletests(pvals, method='fdr_bh')[1]
-
-    # 7. Construct Result
+    lab = adata.obs[label_col]
+    codes = np.where(lab.isin(lst1), 0, np.where(lab.isin(lst2), 1, -1)).astype(np.int32)
+    r = eca_deg.wilcoxon(adata.X, codes, [(0, 1)], tie_correct=False, n_threads=threads(n_threads))
     res = pd.DataFrame({
         'gene': adata.var_names,
-        'log2FC': log2FC,
-        'pct.1': pct1,
-        'pct.2': pct2,
-        'pval': pvals,
-        'padj': padj
-    }).sort_values('padj')
+        'log2FC': r.logfc[0],
+        'pct.1': r.pct1[0],
+        'pct.2': r.pct2[0],
+        'pval': r.pvals[0],
+        'padj': r.pvals_adj[0]
+    }).sort_values('padj', kind='stable')
     return res
 
 
@@ -94,7 +64,7 @@ def compute_nested_deg_df(
     ----------
     adata : anndata.AnnData
         Annotated data matrix. Uses `adata.X` by default for detection-rate
-        computation; DEG testing is performed by Scanpy on the subset AnnData.
+        computation; DEG testing runs on the subset AnnData (see `method`).
     cluster_key : str
         Column name in `adata.obs` defining clusters to iterate over.
     condition_key : str
@@ -106,8 +76,8 @@ def compute_nested_deg_df(
         Name of the condition treated as the reference / "control" group in the
         comparison (e.g., "Normal", "Fetal").
     method : str, default "wilcoxon"
-        Method passed to `scanpy.tl.rank_genes_groups` (e.g., "wilcoxon",
-        "t-test", "logreg").
+        "wilcoxon" runs `carmel.tl.rank_genes_groups` (eca-deg); other methods
+        ("t-test", "logreg", ...) run `scanpy.tl.rank_genes_groups`.
     min_cells : int, default 10
         Minimum number of cells required in *each* condition within a cluster.
         Clusters not meeting this threshold are skipped.
@@ -121,7 +91,7 @@ def compute_nested_deg_df(
         Which matrix to use for detection-rate computation:
         - None: use `adata_c.X`
         - str : use `adata_c.layers[expr_layer]`
-        This does not change the DEG test itself (handled by Scanpy).
+        This does not change the DEG test itself (see `method`).
     expr_threshold : float, default 0.0
         Expression threshold for defining a gene as "expressed" when computing
         detection rates. A gene is counted as expressed in a cell if its value
@@ -143,7 +113,7 @@ def compute_nested_deg_df(
     Notes
     -----
     - Detection rates are computed over all genes in the subset cluster matrix
-      and then indexed to the ranked genes returned by Scanpy.
+      and then indexed to the ranked genes returned by the test.
     - If `expr_layer` is provided, it must exist in `adata.layers`.
     - For sparse matrices, detection rates are computed efficiently without
       densifying.
@@ -187,7 +157,7 @@ def compute_nested_deg_df(
             f"({counts[target_condition]} vs {counts[reference_condition]} cells)"
         )
 
-        sc.tl.rank_genes_groups(
+        (rank_genes_groups if method == "wilcoxon" else sc.tl.rank_genes_groups)(
             adata_c,
             groupby=condition_key,
             groups=[target_condition],

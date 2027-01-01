@@ -1,23 +1,23 @@
-Preprocessing (``sjanpy.pp``)
+Preprocessing (``carmel.pp``)
 ==============================
 
 Gene Filtering
 --------------
 
-.. automodule:: sjanpy.pp.genecraft
+.. automodule:: carmel.pp.genecraft
    :members:
    :undoc-members:
 
 HVG Selection
 -------------
 
-.. automodule:: sjanpy.pp.hvg
+.. automodule:: carmel.pp.hvg
    :members:
    :undoc-members:
 
 Stratified Splitting
 --------------------
 
-.. automodule:: sjanpy.pp.split
+.. automodule:: carmel.pp.split
    :members:
    :undoc-members:

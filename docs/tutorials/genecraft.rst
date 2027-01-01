@@ -1,20 +1,20 @@
 Gene Filtering
 ==============
 
-``sjanpy.pp.genecraft`` provides organism-specific functions to remove or mask
+``carmel.pp.genecraft`` provides organism-specific functions to remove or mask
 uninformative genes from scRNA-seq data — predicted genes, non-coding RNAs,
 hemoglobin, metallothioneins, and more.
 
 Listing background genes
 -------------------------
 
-Use :func:`~sjanpy.pp.genecraft.get_background_gene_dict` to see which genes
+Use :func:`~carmel.pp.genecraft.get_background_gene_dict` to see which genes
 in your dataset fall into artifact categories:
 
 .. code-block:: python
 
    import scanpy as sc
-   from sjanpy.pp import get_background_gene_dict
+   from carmel.pp import get_background_gene_dict
 
    adata = sc.datasets.pbmc3k_processed()
 
@@ -34,7 +34,7 @@ driving PCA/clustering by setting ``highly_variable = False``:
 
 .. code-block:: python
 
-   from sjanpy.pp import filter_human_sc_genes
+   from carmel.pp import filter_human_sc_genes
 
    # Requires sc.pp.highly_variable_genes to have been run
    sc.pp.highly_variable_genes(adata)
@@ -72,7 +72,7 @@ Separate functions handle organism-specific naming conventions:
 
 .. code-block:: python
 
-   from sjanpy.pp import filter_mouse_sc_genes, filter_rat_sc_genes
+   from carmel.pp import filter_mouse_sc_genes, filter_rat_sc_genes
 
    # Mouse: Gm... predicted genes, mt- mito, Rp[sl] ribosomal
    adata_mouse = filter_mouse_sc_genes(adata_mouse, mask_hvg_only=True)

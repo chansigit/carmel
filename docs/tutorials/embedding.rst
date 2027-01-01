@@ -1,7 +1,7 @@
 Embedding Visualization
 =======================
 
-The :func:`~sjanpy.pl.embedding.fancy_embedding_pro` function creates
+The :func:`~carmel.pl.embedding.fancy_embedding_pro` function creates
 publication-quality UMAP/t-SNE scatter plots with automatic label placement,
 density overlays, and equal-aspect axes.
 
@@ -22,7 +22,7 @@ Color cells by cluster identity with density contours:
 
 .. code-block:: python
 
-   from sjanpy.pl import fancy_embedding_pro
+   from carmel.pl import fancy_embedding_pro
 
    fancy_embedding_pro(adata, basis='umap', color='louvain')
 

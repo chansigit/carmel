@@ -1,20 +1,19 @@
 Differential Expression Analysis
 =================================
 
-``sjanpy.tl`` provides fast vectorized differential expression computation
+``carmel.tl`` provides fast differential expression computation (eca-deg)
 and helper functions for multi-cluster analyses.
 
 Fast two-group DEG
 ------------------
 
-:func:`~sjanpy.tl.deg.fast_two_group_deg` uses Welch's t-test on the
-expression matrix directly, much faster than Scanpy's rank_genes_groups for
-simple two-group comparisons:
+:func:`~carmel.tl.deg.fast_two_group_deg` runs the Wilcoxon rank-sum test
+(scanpy's) on eca-deg, in one pass over the expression matrix:
 
 .. code-block:: python
 
    import scanpy as sc
-   from sjanpy.tl import fast_two_group_deg
+   from carmel.tl import fast_two_group_deg
 
    adata = sc.datasets.pbmc3k_processed()
 
@@ -36,12 +35,12 @@ The result DataFrame contains:
 Within-cluster DEG
 ------------------
 
-:func:`~sjanpy.tl.deg.compute_nested_deg_df` computes DEGs between two
+:func:`~carmel.tl.deg.compute_nested_deg_df` computes DEGs between two
 conditions within each cluster, using Scanpy's rank_genes_groups:
 
 .. code-block:: python
 
-   from sjanpy.tl import compute_nested_deg_df
+   from carmel.tl import compute_nested_deg_df
 
    # Requires a condition column in adata.obs
    nested_deg = compute_nested_deg_df(
@@ -64,12 +63,12 @@ Key parameters:
 Clipping extreme logFC
 -----------------------
 
-:func:`~sjanpy.tl.deg.clip_logfc_in_nested_deg_df` clips outlier logFC values
+:func:`~carmel.tl.deg.clip_logfc_in_nested_deg_df` clips outlier logFC values
 per cluster to prevent extreme values from dominating visualizations:
 
 .. code-block:: python
 
-   from sjanpy.tl import clip_logfc_in_nested_deg_df
+   from carmel.tl import clip_logfc_in_nested_deg_df
 
    clipped = clip_logfc_in_nested_deg_df(
        nested_deg,
@@ -81,12 +80,12 @@ per cluster to prevent extreme values from dominating visualizations:
 Selecting genes to highlight
 -----------------------------
 
-:func:`~sjanpy.tl.deg.generate_highlight_dict` selects important genes per
+:func:`~carmel.tl.deg.generate_highlight_dict` selects important genes per
 cluster for labeling in plots:
 
 .. code-block:: python
 
-   from sjanpy.tl import generate_highlight_dict
+   from carmel.tl import generate_highlight_dict
 
    highlights = generate_highlight_dict(
        nested_deg,

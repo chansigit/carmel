@@ -5,16 +5,8 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-import h5py
 import numpy as np
 import pandas as pd
-import scanpy as sc
-
-from ..ml.h5ad_io import (
-    locate_matrix,
-    read_matrix_rows,
-    read_h5_group,
-)
 
 
 def prepare_hvg_sample(
@@ -142,7 +134,10 @@ def compute_hvg(
     max_mean: float = 3.0,
     min_disp: float = 0.5,
 ) -> tuple[list[str], np.ndarray]:
-    """Compute highly-variable genes from a subset of cells.
+    """Compute highly-variable genes from a subset of cells of an h5ad file.
+
+    Reads only those cells (:func:`carmel.read_h5ad`), then runs carmel's ``normalize_total`` and ``log1p`` (for
+    counts) and ``highly_variable_genes(flavor="seurat", batch_key=...)``.
 
     Parameters
     ----------
@@ -157,40 +152,35 @@ def compute_hvg(
     matrix_value_type : str
         ``"counts"`` or ``"normalized"``.
     min_mean, max_mean, min_disp : float
-        Thresholds passed to :func:`scanpy.pp.highly_variable_genes`.
+        Thresholds passed to :func:`carmel.pp.highly_variable_genes`.
 
     Returns
     -------
     (hvg_genes, hvg_mask) : tuple[list[str], numpy.ndarray]
         List of HVG gene names and boolean mask over all genes.
     """
-    cell_indices = np.asarray(cell_indices, dtype=np.int64)
+    from anndata import AnnData
 
-    # Read matrix, var, and obs from a single file open
-    with h5py.File(str(h5ad_path), "r") as f:
-        matrix_obj, var_grp, _ = locate_matrix(f, matrix_source)
-        X_sub = read_matrix_rows(matrix_obj, cell_indices)
-        var_df = read_h5_group(var_grp)
-        obs_full = read_h5_group(f["obs"])
+    from .. import pp
+    from ..io import read_h5ad
 
-    # Make gene names unique
-    var_df = _make_var_names_unique(var_df)
-    obs_sub = obs_full.iloc[cell_indices].copy()
-
-    # Build temporary AnnData
-    adata = sc.AnnData(X=X_sub, obs=obs_sub, var=var_df)
-    adata.var_names_make_unique()
-
-    if batch_key not in adata.obs.columns:
+    slot = {"X": "X", "raw.X": "raw"}.get(matrix_source, matrix_source)
+    a = read_h5ad(h5ad_path, obs=np.asarray(cell_indices, dtype=np.int64), elems=["obs", slot])
+    if batch_key not in a.obs.columns:
         raise ValueError(f"batch_key '{batch_key}' not found in obs")
+    if matrix_source == "raw.X":
+        x, var = a.raw.X, a.raw.var
+    elif matrix_source == "X":
+        x, var = a.X, a.var
+    else:
+        x, var = a.layers[matrix_source.partition("/")[2]], a.var
+    adata = AnnData(X=x, obs=a.obs, var=_make_var_names_unique(var))
 
-    # Normalize if counts
     if matrix_value_type == "counts":
-        sc.pp.normalize_total(adata)
-        sc.pp.log1p(adata)
+        pp.normalize_total(adata)
+        pp.log1p(adata)
 
-    # Run HVG
-    sc.pp.highly_variable_genes(
+    pp.highly_variable_genes(
         adata,
         flavor="seurat",
         min_mean=min_mean,

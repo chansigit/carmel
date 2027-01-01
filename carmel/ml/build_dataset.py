@@ -17,7 +17,7 @@ Three ways to use
 
 1. As a library::
 
-    from sjanpy.ml import build_dataset
+    from carmel.ml import build_dataset
     import torch
 
     build_dataset(
@@ -36,21 +36,21 @@ Three ways to use
 2. As a CLI module::
 
     # safetensors + bf16 (recommended)
-    python -m sjanpy.ml.build_dataset \
+    python -m carmel.ml.build_dataset \
         --h5ad-input data/train.h5ad --output pt_chunks/ \
         --gene-col highly_variable --cell-type-label-col cell_type \
         --cat-cond "batch:onehot" --format safetensors --counts-dtype bf16 \
         --save-schema pt_chunks/condition-schema.json
 
     # val/test: reuse train's schema
-    python -m sjanpy.ml.build_dataset \
+    python -m carmel.ml.build_dataset \
         --h5ad-input data/val.h5ad --output pt_chunks/ \
         --gene-col highly_variable --cell-type-label-col cell_type \
         --load-schema pt_chunks/condition-schema.json \
         --format safetensors --counts-dtype bf16
 
     # legacy pt_chunks format
-    python -m sjanpy.ml.build_dataset \
+    python -m carmel.ml.build_dataset \
         --h5ad-input data/train.h5ad --output pt_chunks/train/ \
         --format pt_chunks --counts-dtype fp32 ...
 
@@ -730,8 +730,8 @@ def main():
         description="Build PyTorch-ready datasets from h5ad files (safetensors or pt_chunks)",
         epilog=(
             "Three ways to use this tool:\n"
-            "  1. Library:  from sjanpy.ml import build_dataset\n"
-            "  2. Module:   python -m sjanpy.ml.build_dataset --h5ad-input ... --output ...\n"
+            "  1. Library:  from carmel.ml import build_dataset\n"
+            "  2. Module:   python -m carmel.ml.build_dataset --h5ad-input ... --output ...\n"
             "  3. Wrapper:  python 0_build_dataset.py --h5ad-input ... --output ...\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,

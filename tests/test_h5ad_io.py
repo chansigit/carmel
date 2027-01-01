@@ -1,11 +1,13 @@
-"""Tests for sjanpy.ml.h5ad_io – h5py-based h5ad readers."""
+"""Tests for carmel.ml.h5ad_io – h5py-based h5ad readers."""
 
 import h5py
 import numpy as np
 import pytest
 from scipy.sparse import issparse
 
-from sjanpy.ml.h5ad_io import (
+pytest.importorskip("torch")  # carmel.ml needs the ml extra
+
+from carmel.ml.h5ad_io import (
     locate_matrix,
     get_matrix_shape,
     read_matrix_rows,

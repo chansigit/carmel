@@ -1,16 +1,16 @@
-Tools (``sjanpy.tl``)
+Tools (``carmel.tl``)
 ======================
 
 Differential Expression
 -----------------------
 
-.. automodule:: sjanpy.tl.deg
+.. automodule:: carmel.tl.deg
    :members:
    :undoc-members:
 
 Pearson Residuals
 -----------------
 
-.. automodule:: sjanpy.tl.pres
+.. automodule:: carmel.tl.pres
    :members:
    :undoc-members:

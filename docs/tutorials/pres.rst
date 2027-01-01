@@ -1,7 +1,7 @@
 Pearson Residuals Normalization
 ================================
 
-:class:`~sjanpy.tl.pres.PearsonResidualsScaler` provides analytic Pearson
+:class:`~carmel.tl.pres.PearsonResidualsScaler` provides analytic Pearson
 residuals normalization — a variance-stabilizing alternative to the standard
 ``log1p`` workflow. It models gene expression as a Negative Binomial
 distribution and computes clipped residuals.
@@ -29,7 +29,7 @@ Before fitting, run diagnostics to check for data issues:
 
 .. code-block:: python
 
-   from sjanpy.tl import PearsonResidualsScaler
+   from carmel.tl import PearsonResidualsScaler
 
    scaler = PearsonResidualsScaler(theta=100, feature_names=gene_names)
    report = scaler.diagnose(X)

@@ -1,6 +1,6 @@
-project = "sjanpy"
-copyright = "2026, sjanpy contributors"
-author = "sjanpy contributors"
+project = "carmel"
+copyright = "2026, carmel contributors"
+author = "carmel contributors"
 
 extensions = [
     "sphinx.ext.autodoc",
@@ -27,3 +27,6 @@ autodoc_default_options = {
     "members": True,
     "show-inheritance": True,
 }
+
+# carmel.ml needs the ml extra; document it without installing torch
+autodoc_mock_imports = ["torch", "safetensors"]

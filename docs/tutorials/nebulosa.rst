@@ -45,7 +45,7 @@ Use ``show=False`` to get per-cell density values (e.g. for downstream use):
 
 .. code-block:: python
 
-   from sjanpy.pl import nebulosa_density
+   from carmel.pl import nebulosa_density
 
    densities = nebulosa_density(
        adata,
@@ -90,11 +90,11 @@ peaks; larger values produce smoother density fields:
 Low-level 2D KDE
 -----------------
 
-Use :func:`~sjanpy.pl.nebulosa.wkde2d` directly for custom workflows:
+Use :func:`~carmel.pl.nebulosa.wkde2d` directly for custom workflows:
 
 .. code-block:: python
 
-   from sjanpy.pl.nebulosa import wkde2d
+   from carmel.pl.nebulosa import wkde2d
 
    x = coords[:, 0]
    y = coords[:, 1]
@@ -107,11 +107,11 @@ Use :func:`~sjanpy.pl.nebulosa.wkde2d` directly for custom workflows:
 ---------------
 
 For 3D embeddings (e.g. from UMAP with ``n_components=3``), use
-:func:`~sjanpy.pl.nebulosa.wkde3d`:
+:func:`~carmel.pl.nebulosa.wkde3d`:
 
 .. code-block:: python
 
-   from sjanpy.pl.nebulosa import wkde3d
+   from carmel.pl.nebulosa import wkde3d
 
    # Synthetic 3D coordinates
    coords_3d = np.random.randn(200, 3)

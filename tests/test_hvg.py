@@ -1,10 +1,10 @@
-"""Tests for sjanpy.pp.hvg — HVG computation with stratified sampling."""
+"""Tests for carmel.pp.hvg — HVG computation with stratified sampling."""
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from sjanpy.pp.hvg import prepare_hvg_sample, compute_hvg
+from carmel.pp.hvg import prepare_hvg_sample, compute_hvg
 
 
 # ---------------------------------------------------------------------------
@@ -97,7 +97,7 @@ class TestComputeHvg:
         assert len(hvg_mask) == 30  # dense_X.h5ad has 30 genes
 
     def test_invalid_batch_key_raises(self, tmp_h5ad_dir):
-        from sjanpy.pp.hvg import compute_hvg
+        from carmel.pp.hvg import compute_hvg
         with pytest.raises(ValueError, match="batch_key"):
             compute_hvg(
                 h5ad_path=tmp_h5ad_dir / "tiny.h5ad",
@@ -113,19 +113,19 @@ class TestComputeHvg:
 
 class TestMakeVarNamesUnique:
     def test_no_duplicates_unchanged(self):
-        from sjanpy.pp.hvg import _make_var_names_unique
+        from carmel.pp.hvg import _make_var_names_unique
         var = pd.DataFrame(index=["A", "B", "C"])
         result = _make_var_names_unique(var)
         assert list(result.index) == ["A", "B", "C"]
 
     def test_duplicates_get_suffix(self):
-        from sjanpy.pp.hvg import _make_var_names_unique
+        from carmel.pp.hvg import _make_var_names_unique
         var = pd.DataFrame(index=["X", "X", "Y", "X"])
         result = _make_var_names_unique(var)
         assert list(result.index) == ["X", "X-1", "Y", "X-2"]
 
     def test_empty_dataframe(self):
-        from sjanpy.pp.hvg import _make_var_names_unique
+        from carmel.pp.hvg import _make_var_names_unique
         var = pd.DataFrame(index=[])
         result = _make_var_names_unique(var)
         assert len(result) == 0

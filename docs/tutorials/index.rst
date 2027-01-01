@@ -1,7 +1,7 @@
 Tutorials
 =========
 
-Step-by-step guides for each sjanpy module.
+Step-by-step guides for each module carmel took over from sjanpy.
 
 Plotting
 --------

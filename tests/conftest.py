@@ -1,4 +1,4 @@
-"""Shared test fixtures – synthetic h5ad files for the sjanpy test suite."""
+"""Shared test fixtures – synthetic h5ad files for the tests carmel took over from sjanpy."""
 
 import anndata as ad
 import numpy as np
