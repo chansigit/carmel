@@ -7,7 +7,11 @@ extensions = [
     "sphinx.ext.napoleon",
     "sphinx.ext.autosummary",
     "sphinx.ext.viewcode",
+    "myst_nb",
 ]
+
+# tutorials/pbmc3k.ipynb (linked into docs/tutorials) is shown with the outputs it was saved with
+nb_execution_mode = "off"
 
 templates_path = ["_templates"]
 exclude_patterns = ["_build", "superpowers"]

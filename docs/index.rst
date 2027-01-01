@@ -5,8 +5,9 @@ carmel
 
 A scanpy-like single-cell toolkit on `AnnData <https://anndata.readthedocs.io/>`_: the core steps run on the eca
 engines and preprocessing on carmel's own C kernels, with the results of
-`Scanpy <https://scanpy.readthedocs.io/>`_. carmel was sjanpy until 2026-12; these pages document the modules it
-took over from sjanpy (the README covers the rest):
+`Scanpy <https://scanpy.readthedocs.io/>`_. The :doc:`pbmc3k tutorial <tutorials/pbmc3k>` walks through a whole
+analysis. carmel was sjanpy until 2026-12; the other pages document the modules it took over from sjanpy (the
+`README <https://github.com/chansigit/carmel>`_ covers the rest):
 
 - **carmel.pl** -- Plotting: embeddings, dotplots, bar plots, volcano plots, Nebulosa density
 - **carmel.tl** -- Tools: differential expression (eca-deg), Pearson residuals normalization

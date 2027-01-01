@@ -200,7 +200,7 @@ Tested with eca-doublet 0.1.2, eca-pca 0.1.13, eca-neighbors 0.0.6, eca-umap 0.1
 
 ## pbmc3k
 
-Tutorial: [tutorials/pbmc3k.ipynb](tutorials/pbmc3k.ipynb), the classic scanpy / Seurat pbmc3k walkthrough (QC,
+Tutorial: [tutorials/pbmc3k.ipynb](tutorials/pbmc3k.ipynb) (also [on the docs site](https://chansigit.github.io/carmel/tutorials/pbmc3k.html)), the classic scanpy / Seurat pbmc3k walkthrough (QC,
 normalisation, PCA, graph, UMAP, Leiden, marker genes, annotation of the nine cell types) with carmel.
 
 ```python
