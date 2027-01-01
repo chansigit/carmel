@@ -1,7 +1,7 @@
 Stacked Bar Plot
 ================
 
-:func:`~carmel.pl.barplot.plot_stacked_bar_repel` creates stacked bar plots
+:func:`~carmel.pl.plot_stacked_bar_repel` creates stacked bar plots
 with intelligent label placement for visualizing cell type composition.
 
 Preparing data

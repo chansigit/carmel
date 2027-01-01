@@ -1,7 +1,7 @@
 Embedding Visualization
 =======================
 
-The :func:`~carmel.pl.embedding.fancy_embedding_pro` function creates
+The :func:`~carmel.pl.fancy_embedding_pro` function creates
 publication-quality UMAP/t-SNE scatter plots with automatic label placement,
 density overlays, and equal-aspect axes.
 

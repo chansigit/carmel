@@ -80,7 +80,7 @@ Override clustering with explicit order:
 Preparing data with filtering
 ------------------------------
 
-Use :func:`~carmel.pl.dotplot.get_dotplot_df` to filter low-expression genes:
+Use :func:`~carmel.pl.get_dotplot_df` to filter low-expression genes:
 
 .. code-block:: python
 
@@ -99,7 +99,7 @@ Use :func:`~carmel.pl.dotplot.get_dotplot_df` to filter low-expression genes:
 Fan-shaped dot plot
 -------------------
 
-Use :func:`~carmel.pl.dotplot.fan_dotplot` for a polar layout:
+Use :func:`~carmel.pl.fan_dotplot` for a polar layout:
 
 .. code-block:: python
 
