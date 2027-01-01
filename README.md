@@ -7,7 +7,6 @@
 <br>
 <a href="https://chansigit.github.io/carmel/"><img src="https://github.com/chansigit/carmel/actions/workflows/docs.yml/badge.svg" alt="docs"></a>
 <a href="https://github.com/chansigit/carmel/actions/workflows/wheels.yml"><img src="https://github.com/chansigit/carmel/actions/workflows/wheels.yml/badge.svg" alt="wheels"></a>
-<a href="https://pypistats.org/packages/carmel"><img src="https://img.shields.io/pypi/dm/carmel" alt="downloads"></a>
 <a href="https://github.com/chansigit/carmel/stargazers"><img src="https://img.shields.io/github/stars/chansigit/carmel?style=flat" alt="stars"></a>
 </p>
 
