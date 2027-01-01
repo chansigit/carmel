@@ -22,6 +22,7 @@ docs = ["sphinx>=7.0", "sphinx-rtd-theme>=2.0"]
 
 [project.urls]
 Repository = "https://github.com/chansigit/carmel"
+Documentation = "https://chansigit.github.io/carmel/"
 
 [tool.setuptools.packages.find]
 include = ["carmel*"]

@@ -1,4 +1,8 @@
 <p align="center"><img src="https://raw.githubusercontent.com/chansigit/carmel/main/docs/_static/logo.svg" alt="carmel logo" width="260"></p>
+<p align="center">
+<a href="https://pypi.org/project/carmel/"><img src="https://img.shields.io/pypi/v/carmel" alt="PyPI"></a>
+<a href="https://chansigit.github.io/carmel/"><img src="https://img.shields.io/badge/docs-github.io-blue" alt="docs"></a>
+</p>
 
 # carmel
 

@@ -1,7 +1,7 @@
 Installation
 ============
 
-carmel and the eca engines are on PyPI as manylinux2014 wheels for Linux x86_64, Python 3.12 (glibc 2.17 and newer).
+carmel (`PyPI <https://pypi.org/project/carmel/>`_) and the eca engines are on PyPI as manylinux2014 wheels for Linux x86_64, Python 3.12 (glibc 2.17 and newer).
 
 .. code-block:: bash
 

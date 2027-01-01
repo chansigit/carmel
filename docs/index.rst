@@ -7,6 +7,8 @@ A scanpy-like single-cell toolkit on `AnnData <https://anndata.readthedocs.io/>`
 engines and preprocessing on carmel's own C kernels, with the results of
 `Scanpy <https://scanpy.readthedocs.io/>`_. The :doc:`pbmc3k tutorial <tutorials/pbmc3k>` walks through a whole
 analysis, and the :doc:`API reference <api/index>` documents every function.
+Install it from `PyPI <https://pypi.org/project/carmel/>`_ with ``pip install carmel``; the source is on
+`GitHub <https://github.com/chansigit/carmel>`_.
 
 .. list-table::
    :header-rows: 1
