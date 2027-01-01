@@ -29,4 +29,4 @@ from scanpy import datasets, settings  # noqa: F401
 from . import io, pl, pp, tl  # noqa: F401
 from .io import read_h5ad, read_zarr  # noqa: F401
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"

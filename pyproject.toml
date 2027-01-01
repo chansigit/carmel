@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "carmel"
-version = "0.1.0"
+version = "0.1.1"
 description = "C-Accelerated RNA Matrix Engine and Library: a scanpy-like single-cell toolkit on AnnData, built on the eca-* engines (formerly sjanpy)"
 readme = "README.md"
 license = "MIT"
