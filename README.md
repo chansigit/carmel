@@ -1,7 +1,14 @@
 <p align="center"><img src="https://raw.githubusercontent.com/chansigit/carmel/main/docs/_static/logo.svg" alt="carmel logo" width="260"></p>
 <p align="center">
-<a href="https://pypi.org/project/carmel/"><img src="https://img.shields.io/pypi/v/carmel" alt="PyPI"></a>
-<a href="https://chansigit.github.io/carmel/"><img src="https://img.shields.io/badge/docs-github.io-blue" alt="docs"></a>
+<a href="https://pypi.org/project/carmel/"><img src="https://img.shields.io/pypi/v/carmel?color=blue" alt="PyPI version"></a>
+<a href="https://pypi.org/project/carmel/"><img src="https://img.shields.io/badge/python-3.12-blue" alt="Python 3.12"></a>
+<a href="https://pypi.org/project/carmel/#files"><img src="https://img.shields.io/badge/platform-linux--x86__64-lightgrey" alt="platform"></a>
+<a href="https://github.com/chansigit/carmel/blob/main/LICENSE"><img src="https://img.shields.io/github/license/chansigit/carmel" alt="license"></a>
+<br>
+<a href="https://chansigit.github.io/carmel/"><img src="https://github.com/chansigit/carmel/actions/workflows/docs.yml/badge.svg" alt="docs"></a>
+<a href="https://github.com/chansigit/carmel/actions/workflows/wheels.yml"><img src="https://github.com/chansigit/carmel/actions/workflows/wheels.yml/badge.svg" alt="wheels"></a>
+<a href="https://pypistats.org/packages/carmel"><img src="https://img.shields.io/pypi/dm/carmel" alt="downloads"></a>
+<a href="https://github.com/chansigit/carmel/stargazers"><img src="https://img.shields.io/github/stars/chansigit/carmel?style=flat" alt="stars"></a>
 </p>
 
 # carmel
