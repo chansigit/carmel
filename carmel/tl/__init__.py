@@ -200,6 +200,12 @@ def rank_genes_groups(adata, groupby, *, n_threads=None, **kw):
     """
     import eca_deg
 
+    from .._util import canonical
+
+    layer = kw.get("layer")
+    canonical(adata.layers[layer] if layer is not None else adata.X)
+    if adata.raw is not None:
+        canonical(adata.raw.X)
     return eca_deg.rank_genes_groups(adata, groupby, n_threads=threads(n_threads), **kw)
 
 
