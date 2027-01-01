@@ -18,7 +18,7 @@ jobs:
           # newer numpy/pandas no longer ship glibc 2.17 wheels: take the newest release that does
           CIBW_ENVIRONMENT: PIP_PREFER_BINARY=1
           CIBW_TEST_REQUIRES: pytest
-          CIBW_TEST_COMMAND: pytest -q {project}/tests/test_deg.py
+          CIBW_TEST_COMMAND: cd "$(mktemp -d)" && cp -r {project}/tests . && pytest -q tests/test_deg.py  # off /project so the installed wheel is imported
       - run: pipx run build --sdist --outdir wheelhouse
       - uses: actions/upload-artifact@v7
         with:
