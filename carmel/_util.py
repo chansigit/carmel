@@ -24,3 +24,15 @@ def canonical(m):
     if hasattr(m, "has_canonical_format") and not m.has_canonical_format:
         m.sum_duplicates()
     return m
+
+
+def device_arg(device, what):
+    """Check a ``device`` argument ("cpu" or "gpu"); for "gpu", raise unless a CUDA device is visible."""
+    if device not in ("cpu", "gpu"):
+        raise ValueError(f"{what}: device must be 'cpu' or 'gpu', not {device!r}")
+    if device == "gpu":
+        import eca_umap
+
+        if eca_umap.gpu_count() == 0:
+            raise RuntimeError(f"{what}(device='gpu'): no CUDA GPU visible to this process")
+    return device

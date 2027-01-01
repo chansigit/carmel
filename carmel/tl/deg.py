@@ -8,12 +8,14 @@ from scipy import sparse
 from . import rank_genes_groups
 
 
-def fast_two_group_deg(adata, label_col, lst1, lst2, *, n_threads=None):
+def fast_two_group_deg(adata, label_col, lst1, lst2, *, n_threads=None, device="cpu"):
     """Wilcoxon rank-sum test, computed by eca-deg, of the cells whose ``label_col`` is in ``lst1`` against those
     in ``lst2``.
 
     ``adata.X`` must be log-normalised and non-negative. The test is scanpy's (normal approximation, no tie or
     continuity correction); sjanpy's version ran a Welch t-test.
+
+    ``device="gpu"`` runs the test on eca-deg's CUDA engine: the same bytes as on the CPU.
 
     Returns
     -------
@@ -22,11 +24,12 @@ def fast_two_group_deg(adata, label_col, lst1, lst2, *, n_threads=None):
     """
     import eca_deg
 
-    from .._util import canonical, threads
+    from .._util import canonical, device_arg, threads
 
     lab = adata.obs[label_col]
     codes = np.where(lab.isin(lst1), 0, np.where(lab.isin(lst2), 1, -1)).astype(np.int32)
-    r = eca_deg.wilcoxon(canonical(adata.X), codes, [(0, 1)], tie_correct=False, n_threads=threads(n_threads))
+    r = eca_deg.wilcoxon(canonical(adata.X), codes, [(0, 1)], tie_correct=False, n_threads=threads(n_threads),
+                         device=device_arg(device, "tl.fast_two_group_deg"))
     res = pd.DataFrame({
         'gene': adata.var_names,
         'log2FC': r.logfc[0],

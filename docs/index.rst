@@ -33,6 +33,9 @@ analysis, and the :doc:`API reference <api/index>` documents every function.
    * - ``tl.rank_genes_groups``
      - `eca-deg <https://github.com/chansigit/eca-deg>`_ (Wilcoxon)
 
+``device="gpu"`` runs ``pp.pca``, ``pp.neighbors`` (the fuzzy graph; the kNN search stays exact on the CPU),
+``tl.umap``, ``tl.leiden``, ``tl.rank_genes_groups`` and ``tl.fast_two_group_deg`` on the eca engines' CUDA code.
+
 Benchmarks against scanpy are in the `README <https://github.com/chansigit/carmel#readme>`_.
 
 carmel was sjanpy until 2026-12; it kept sjanpy's modules:

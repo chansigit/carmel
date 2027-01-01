@@ -5,7 +5,7 @@ Each function writes the slots scanpy's function of the same name writes, so ``s
 
 import pandas as pd
 
-from .._util import threads
+from .._util import device_arg, threads
 
 
 def _graph(adata, neighbors_key):
@@ -23,6 +23,7 @@ def umap(
     seed=0,
     neighbors_key=None,
     num_threads=None,
+    device="cpu",
     **kw,
 ):
     """UMAP layout of the ``pp.neighbors`` graph, computed by eca-umap.
@@ -47,7 +48,11 @@ def umap(
     neighbors_key : str or None
         The ``key_added`` given to ``pp.neighbors``; None reads ``uns["neighbors"]``.
     num_threads : int or None
-        Threads; None uses every CPU of the process's affinity mask.
+        Threads; None uses every CPU of the process's affinity mask. Ignored with ``device="gpu"``.
+    device : {"cpu", "gpu"}, default "cpu"
+        ``"gpu"`` lays out the graph on the GPU (eca-umap's ``device="cuda"``; ``devices=`` spreads layouts of at
+        least 2^20 cells over several GPUs). The same seed gives the same layout, bit for bit, on any number of the
+        same GPUs, but not the CPU's layout. Raises if no CUDA GPU is visible.
     **kw
         Passed to ``eca_umap.umap``. The useful ones:
 
@@ -56,7 +61,7 @@ def umap(
           umap-learn 0.6.
         - ``learning_rate``, ``repulsion_strength``, ``negative_sample_rate``, ``negative_selection_range``: as in
           umap-learn.
-        - ``device="cuda"`` runs on the GPU.
+        - ``devices`` (with ``device="gpu"``): None the current GPU, k the first k, or a list of GPU numbers.
         - ``pin_threads`` (default True) pins each thread to one CPU when ``num_threads`` equals the granted CPUs.
 
     Returns
@@ -76,6 +81,7 @@ def umap(
     """
     import eca_umap
 
+    gpu = device_arg(device, "tl.umap") == "gpu"
     conn, rep = _graph(adata, neighbors_key)
     adata.obsm["X_umap"] = eca_umap.umap(
         adata.obsm[rep],
@@ -85,6 +91,7 @@ def umap(
         n_epochs=n_epochs,
         seed=seed,
         num_threads=threads(num_threads),
+        device="cuda" if gpu else "cpu",
         **kw,
     )
     adata.uns["umap"] = {"params": {"min_dist": min_dist, "spread": spread}}
@@ -216,6 +223,7 @@ def rank_genes_groups(adata, groupby, *, n_threads=None, **kw):
 
     from .._util import canonical
 
+    device_arg(kw.get("device", "cpu"), "tl.rank_genes_groups")
     layer = kw.get("layer")
     canonical(adata.layers[layer] if layer is not None else adata.X)
     if adata.raw is not None:

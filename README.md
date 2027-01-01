@@ -23,6 +23,11 @@ gene filters and DEG helpers live on in `carmel.pl`, `carmel.pp` and `carmel.tl`
 | `pp.log1p(portable=True)` | carmel's own `log1p`: the same bits on every CPU (see Portable lognorm) |
 | `pl.*`, `datasets`, HVG `seurat_v3` | scanpy (`pl` adds sjanpy's plots, below) |
 
+`device="gpu"` runs `pp.pca`, `pp.neighbors` (the fuzzy graph; the kNN search stays exact on the CPU), `tl.umap`,
+`tl.leiden`, `tl.rank_genes_groups` and `tl.fast_two_group_deg` on the eca engines' CUDA code. Against the CPU: the
+same Leiden labels (deterministic mode), the same DEG results and the same fuzzy graph, bit for bit; UMAP and PCA
+repeat run to run on the GPU but are not the CPU's bits (PCA within 1e-6). `tests/test_gpu.py` checks this.
+
 ## Reading files
 
 ```python

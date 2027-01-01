@@ -23,7 +23,7 @@ from scanpy import logging as logg
 from scanpy import pp as _sc
 
 from .. import _core
-from .._util import threads
+from .._util import device_arg, threads
 
 
 def _csr(m, any_dtype=False):
@@ -856,7 +856,7 @@ def scrublet(
     return None
 
 
-def pca(adata, n_comps=50, *, mask_var="highly_variable", num_threads=None):
+def pca(adata, n_comps=50, *, mask_var="highly_variable", num_threads=None, device="cpu"):
     """Principal components of the highly variable genes, computed by eca-pca.
 
     Equivalent to scanpy's ``pp.scale(max_value=10)`` followed by ``tl.pca`` on ``adata[:, hvg]``, but the
@@ -881,6 +881,11 @@ def pca(adata, n_comps=50, *, mask_var="highly_variable", num_threads=None):
     num_threads : int or None
         Threads for the engine; None uses every CPU of the process's affinity mask. The result is the same, bit
         for bit, for any thread count on one machine; it can differ in the last bits between CPU models.
+    device : {"cpu", "gpu"}, default "cpu"
+        ``"gpu"`` runs ``eca_pca.pca_gpu``: the GPU engine when the HVG part of X has at least 3M nonzeros,
+        ``min(cells, HVGs) > 256``, ``2 (n_comps + 16) <= HVGs <= 4096`` and the device has room; otherwise eca-pca
+        runs its CPU engine (the CPU's bits). The GPU result repeats run to run on one card, but is not the CPU's to
+        the bit. Raises if no CUDA GPU is visible.
 
     Returns
     -------
@@ -902,9 +907,8 @@ def pca(adata, n_comps=50, *, mask_var="highly_variable", num_threads=None):
     hvg = (
         adata.var[mask_var].to_numpy(bool) if mask_var else np.ones(adata.n_vars, bool)
     )
-    adata.obsm["X_pca"] = eca_pca.pca(
-        adata.X, hvg, n_comps, num_threads=threads(num_threads)
-    )
+    run = eca_pca.pca_gpu if device_arg(device, "pp.pca") == "gpu" else eca_pca.pca
+    adata.obsm["X_pca"] = run(adata.X, hvg, n_comps, num_threads=threads(num_threads))
     adata.uns["pca"] = {
         "params": {
             "zero_center": True,
@@ -922,6 +926,7 @@ def neighbors(
     use_rep="X_pca",
     key_added=None,
     num_threads=None,
+    device="cpu",
 ):
     """Neighbourhood graph of the cells: exact kNN by eca-neighbors, then umap-learn's fuzzy graph by eca-umap.
 
@@ -950,6 +955,9 @@ def neighbors(
     num_threads : int or None
         Threads for both engines; None uses every CPU of the process's affinity mask. The graph does not depend on
         the thread count.
+    device : {"cpu", "gpu"}, default "cpu"
+        ``"gpu"`` builds the fuzzy graph on the GPU (eca-umap). The kNN search stays on the CPU and exact:
+        eca-neighbors' GPU search is approximate. Raises if no CUDA GPU is visible.
 
     Returns
     -------
@@ -970,7 +978,8 @@ def neighbors(
     nt = threads(num_threads)
     X = adata.obsm[use_rep][:, :n_pcs]
     idx, dist = eca_neighbors.knn(X, n_neighbors - 1, num_threads=nt)  # others only
-    conn = eca_umap.fuzzy_graph(idx, dist, fix_self_nn=True, num_threads=nt)
+    gpu = device_arg(device, "pp.neighbors") == "gpu"
+    conn = eca_umap.fuzzy_graph(idx, dist, fix_self_nn=True, num_threads=nt, device="cuda" if gpu else "cpu")
 
     n = adata.n_obs
     distances = sp.csr_matrix(
