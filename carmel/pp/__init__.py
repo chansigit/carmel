@@ -945,7 +945,7 @@ def neighbors(
         as neighbours. Must be at least 2 and at most ``n_obs``.
     n_pcs : int or None
         Use only the first ``n_pcs`` columns of ``obsm[use_rep]``. None uses every column.
-        The search accepts 1 to 1024 dimensions.
+        The search accepts 1 to 4096 dimensions, so foundation-model embeddings such as UCE's 1280 work as they are.
     use_rep : str, default "X_pca"
         Key of ``adata.obsm`` to search in. Any cells x dims embedding works, for example a Harmony correction.
     key_added : str or None

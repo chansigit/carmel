@@ -11,7 +11,7 @@ license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
     "scanpy>=1.12.6",
-    "eca-pca", "eca-neighbors", "eca-umap", "eca-leiden", "eca-deg", "eca-doublet",
+    "eca-pca", "eca-neighbors>=0.0.7", "eca-umap", "eca-leiden", "eca-deg", "eca-doublet",
     "matplotlib", "seaborn", "adjustText", "scikit-learn",
 ]
 
