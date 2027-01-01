@@ -99,6 +99,7 @@ def leiden(
     neighbors_key=None,
     num_threads=None,
     deterministic=True,
+    device="cpu",
     **kw,
 ):
     """Leiden clustering of the ``pp.neighbors`` graph, computed by eca-leiden.
@@ -120,18 +121,22 @@ def leiden(
     neighbors_key : str or None
         The ``key_added`` given to ``pp.neighbors``; None reads ``uns["neighbors"]``.
     num_threads : int or None
-        Threads; None uses every CPU of the process's affinity mask.
+        Threads; None uses every CPU of the process's affinity mask. Ignored with ``device="gpu"``.
     deterministic : bool, default True
         True gives the same labels for the same seed on any thread count and any CPU, and on the GPU.
         **carmel's default differs from eca-leiden's (False).** False is faster, but with several threads the
         labels can change from run to run.
+    device : {"cpu", "gpu"}, default "cpu"
+        ``"gpu"`` runs ``eca_leiden.gpu.leiden`` on the current CUDA device (NVIDIA driver; compute capability 7.0
+        or newer). It raises if no usable GPU is found instead of falling back to the CPU.
     **kw
-        Passed to ``eca_leiden.leiden``. The useful ones:
+        Passed to ``eca_leiden.leiden`` (``eca_leiden.gpu.leiden`` on the GPU). The useful ones:
 
         - ``n_iterations``: full Leiden passes, each starting from the previous result. The default is 2 below
           resolution 1 and 3 from resolution 1 on.
         - ``randomness``: igraph's beta, default 0.01.
-        - ``workspace``: an ``eca_leiden.Workspace`` reused across calls on one graph, for a resolution sweep.
+        - ``workspace``: an ``eca_leiden.Workspace`` (``eca_leiden.gpu.Workspace`` on the GPU) reused across calls
+          on one graph, for a resolution sweep.
 
     Returns
     -------
@@ -146,14 +151,23 @@ def leiden(
     import eca_leiden
 
     conn, _ = _graph(adata, neighbors_key)
-    labels = eca_leiden.leiden(
-        conn,
-        resolution,
-        seed=seed,
-        num_threads=threads(num_threads),
-        deterministic=deterministic,
-        **kw,
-    )
+    if device == "gpu":
+        from eca_leiden import gpu
+
+        if not gpu.available():
+            raise RuntimeError("tl.leiden(device='gpu'): no usable CUDA GPU (needs compute capability 7.0 or newer)")
+        labels = gpu.leiden(conn, resolution, seed=seed, deterministic=deterministic, **kw)
+    elif device == "cpu":
+        labels = eca_leiden.leiden(
+            conn,
+            resolution,
+            seed=seed,
+            num_threads=threads(num_threads),
+            deterministic=deterministic,
+            **kw,
+        )
+    else:
+        raise ValueError(f"device must be 'cpu' or 'gpu', not {device!r}")
     cats = [str(i) for i in range(labels.max() + 1)]
     adata.obs[key_added] = pd.Categorical(labels.astype(str), categories=cats)
     adata.uns[key_added] = {"params": {"resolution": resolution, "random_state": seed}}
