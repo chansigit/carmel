@@ -66,8 +66,8 @@ def plot_volcano(
 
     # 5. 图形修饰
     plt.title(title, fontsize=15)
-    plt.xlabel('$\log_2(Fold Change)$', fontsize=12)
-    plt.ylabel('$-\log_{10}(P_{adj})$', fontsize=12)
+    plt.xlabel(r'$\log_2(Fold Change)$', fontsize=12)
+    plt.ylabel(r'$-\log_{10}(P_{adj})$', fontsize=12)
     plt.legend(title='Expression', loc='upper right')
 
     sns.despine()
@@ -142,7 +142,7 @@ def plot_cluster_deg_jitter_highlight(
     )
 
     ax.axhline(0, color='black', lw=1)
-    ax.set_ylabel(f'Average $\log_2(\text{{Fold Change}})$ ({target_name} : {reference_name})')
+    ax.set_ylabel(rf'Average $\log_2(\text{{Fold Change}})$ ({target_name} : {reference_name})')
 
     # 坐标轴两端的条件说明文字
     ax.text(-0.5, vrange[1], target_name, fontweight='bold', va='top')

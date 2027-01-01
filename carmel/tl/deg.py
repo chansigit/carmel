@@ -253,7 +253,7 @@ def generate_highlight_dict(
     exclude_genes=None,
     exclude_regex=None
 ):
-    """
+    r"""
     根据多种策略生成每个 Cluster 需要 highlight 的基因字典，支持正则表达式排除。
 
     正则表达式示例:
