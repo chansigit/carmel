@@ -189,16 +189,19 @@ Nebulosa replaces points, which hide each other, with a weighted kernel density 
 
 sjanpy's `tl.gpuleiden` is gone: use `tl.leiden(device="gpu")` (eca-leiden). `carmel.ml` (h5ad I/O, dataset builder, torch datasets,
 scIB / scGraph metrics) is kept for existing pipelines but no longer developed; `import carmel.ml` needs
-`pip install "carmel[ml] @ git+https://github.com/chansigit/carmel"`.
+`pip install "carmel[ml]"`.
 
 ## Install
 
-carmel compiles a small C extension (needs a C compiler with OpenMP, Cython and numpy). The eca engines are on PyPI,
-with manylinux2014 wheels that run on glibc 2.17 (e.g. Sherlock):
+carmel and the eca engines are on PyPI as manylinux2014 wheels for Linux x86_64, Python 3.12
+(they run on glibc 2.17, e.g. Sherlock):
 
 ```bash
-pip install git+https://github.com/chansigit/carmel
+pip install carmel
 ```
+
+Elsewhere pip builds carmel's small C extension from source (needs a C compiler with OpenMP); eca-doublet ships
+cp312 wheels only.
 
 Tested with eca-doublet 0.1.2, eca-pca 0.1.13, eca-neighbors 0.0.6, eca-umap 0.1.5, eca-leiden 0.3.1, eca-deg 0.1.4, scanpy 1.12.6
 (carmel's HVG follows 1.12.6, which merges batches by gene position), anndata 0.13.5, numpy 2.2.6, pandas 3.1.2.
