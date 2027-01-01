@@ -15,6 +15,8 @@ jobs:
           # cp312 only: eca-doublet ships cp312 wheels only. manylinux2014 (glibc 2.17) so it installs on CentOS 7 clusters.
           CIBW_BUILD: cp312-manylinux_x86_64
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux2014
+          # newer numpy/pandas no longer ship glibc 2.17 wheels: take the newest release that does
+          CIBW_ENVIRONMENT: PIP_PREFER_BINARY=1
           CIBW_TEST_REQUIRES: pytest
           CIBW_TEST_COMMAND: pytest -q {project}/tests/test_deg.py
       - run: pipx run build --sdist --outdir wheelhouse
