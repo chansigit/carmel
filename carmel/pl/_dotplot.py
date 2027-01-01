@@ -94,17 +94,20 @@ def complex_dotplot(
 
     # 主网格：最后一列专门给图例 (width_ratios 中最后一个 3 是图例区)
     gs = gridspec.GridSpec(2, 4, width_ratios=[0.2, 10, 10 * dendro_w, 3.5],
-                           height_ratios=[10 * dendro_h, 10], wspace=0.1, hspace=0.05)
+                           height_ratios=[10 * dendro_h, 10], wspace=0, hspace=0)  # dendrograms flush with the box
     ax_main = fig.add_subplot(gs[1, 1])
 
     # 3. Dendrograms
     if show_dendrogram_x and col_link is not None and manual_group_order is None:
         ax_top = fig.add_subplot(gs[0, 1])
         dendrogram(col_link, ax=ax_top, orientation='top', no_labels=True, color_threshold=0, above_threshold_color='black')
+        # scipy puts leaf i at 10 * i + 5; the dots of column i are at i, with frame_margin on each side
+        ax_top.set_xlim(10 * -frame_margin + 5, 10 * (len(group_names) - 1 + frame_margin) + 5)
         ax_top.axis('off')
     if show_dendrogram_y and row_link is not None and manual_gene_order is None:
         ax_right = fig.add_subplot(gs[1, 2])
         dendrogram(row_link, ax=ax_right, orientation='right', no_labels=True, color_threshold=0, above_threshold_color='black')
+        ax_right.set_ylim(10 * -frame_margin + 5, 10 * (len(gene_names) - 1 + frame_margin) + 5)
         ax_right.axis('off')
 
     # 4. Prepare Scatter DF
