@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/chansigit/carmel/main/docs/_static/logo.svg" alt="carmel logo" width="260"></p>
+
 # carmel
 
 **C**-**A**ccelerated **R**NA **M**atrix **E**ngine and **L**ibrary.
