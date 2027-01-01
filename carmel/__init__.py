@@ -5,6 +5,7 @@
     tl.umap               eca-umap layout of that graph
     tl.leiden             eca-leiden
     tl.rank_genes_groups  eca-deg (Wilcoxon)
+    pp.scrublet           eca-doublet (Scrublet at scanpy's defaults, exact neighbours)
     read_h5ad, read_zarr  carmel.io: whole or partial reads (cells, genes, slots) or only the description,
                           chunks decoded in parallel
     pp.filter_cells, pp.filter_genes, pp.calculate_qc_metrics, pp.normalize_total, pp.log1p

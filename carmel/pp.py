@@ -8,7 +8,7 @@ that agree with scanpy's to about 1e-7: its sums are taken in fp64 in a fixed or
 not take (dense or CSC matrices, backed or view AnnData, options such as
 ``exclude_highly_expressed`` or ``flavor="seurat_v3"``) go to scanpy unchanged.
 
-``pca`` and ``neighbors`` run on the eca engines.
+``pca`` and ``neighbors`` run on the eca engines, ``scrublet`` on eca-doublet.
 """
 
 import warnings
@@ -679,12 +679,14 @@ def highly_variable_genes(
             missing_hvg = pd.DataFrame(np.zeros((n_removed, len(df.columns))), columns=df.columns)
             missing_hvg["highly_variable"] = missing_hvg["highly_variable"].astype(bool)
             missing_hvg.index = adata.var_names[~filt]
-            df = pd.concat([df, missing_hvg]).loc[adata.var_names]
+            # back in the genes' order by position: var_names may be duplicated
+            order = np.argsort(np.r_[np.flatnonzero(filt), np.flatnonzero(~filt)])
+            df = pd.concat([df, missing_hvg]).iloc[order]
         return df
 
     if not batch_key:
         df = single_batch(None, bool(filter_unexpressed_genes))
-    else:  # scanpy's _highly_variable_genes_batched
+    else:  # scanpy's _highly_variable_genes_batched (1.12.6: batches merged by gene position, not name)
         if filter_unexpressed_genes is False:
             warnings.warn(
                 f"filter_unexpressed_genes is set to False, but will ignored for batch-aware {flavor=!r} HVG "
@@ -694,24 +696,26 @@ def highly_variable_genes(
             )
         batches = adata.obs[batch_key].cat.categories
         df = pd.concat(
-            [single_batch(np.flatnonzero((adata.obs[batch_key] == b).to_numpy()), True) for b in batches], axis=0
+            [
+                single_batch(np.flatnonzero((adata.obs[batch_key] == b).to_numpy()), True).reset_index(drop=True)
+                for b in batches
+            ],
+            axis=0,
         )
         df["highly_variable"] = df["highly_variable"].astype(int)
-        df = df.groupby(df.index, observed=True).agg(
+        df = df.groupby(level=0).agg(
             dict(means="mean", dispersions="mean", dispersions_norm="mean", highly_variable="sum")
         )
         df["highly_variable_nbatches"] = df["highly_variable"]
         df["highly_variable_intersection"] = df["highly_variable_nbatches"] == len(batches)
         if isinstance(cutoff, int):
-            df_orig_ind = adata.var.index.copy()
-            df.sort_values(
-                ["highly_variable_nbatches", "dispersions_norm"], ascending=False, na_position="last", inplace=True
-            )
+            df = df.sort_values(["highly_variable_nbatches", "dispersions_norm"], ascending=False, na_position="last")
             df["highly_variable"] = np.arange(df.shape[0]) < cutoff
-            df = df.loc[df_orig_ind]
+            df = df.sort_index()
         else:
             df["dispersions_norm"] = df["dispersions_norm"].fillna(0)
             df["highly_variable"] = cutoff.in_bounds(df["means"], df["dispersions_norm"])
+        df.index = adata.var_names
 
     if not inplace:
         return df.loc[df["highly_variable"]] if subset else df
@@ -725,6 +729,132 @@ def highly_variable_genes(
         adata.var["highly_variable_intersection"] = df["highly_variable_intersection"]
     if subset:
         _subset(adata, nt, var=df["highly_variable"].to_numpy())
+    return None
+
+
+def scrublet(
+    adata,
+    adata_sim=None,
+    *,
+    batch_key=None,
+    sim_doublet_ratio=2.0,
+    expected_doublet_rate=0.05,
+    stdev_doublet_rate=0.02,
+    synthetic_doublet_umi_subsampling=1.0,
+    knn_dist_metric="euclidean",
+    normalize_variance=True,
+    log_transform=False,
+    mean_center=True,
+    n_prin_comps=30,
+    use_approx_neighbors=None,
+    get_doublet_neighbor_parents=False,
+    n_neighbors=None,
+    threshold=None,
+    verbose=True,
+    copy=False,
+    random_state=0,
+    num_threads=None,
+):
+    """Doublet scores by Scrublet: scanpy's ``pp.scrublet`` at its defaults, computed by eca-doublet.
+
+    eca-doublet runs scanpy's steps (gene and cell filters, median normalisation, seurat HVGs, two simulated
+    doublets per cell, normalisation to 1e6, z-scores, PCA, neighbour count, score, threshold) in C with scanpy's
+    arithmetic, the PCA by eca-pca and the neighbours by eca-neighbors, searched exactly (scanpy's search is
+    approximate). The same result for any thread count. On pbmc3k it calls the same cells with the same threshold
+    as scanpy, about 30 times faster.
+
+    Parameters
+    ----------
+    adata : AnnData
+        Raw counts in X (cells x genes; CSR, CSC or dense).
+    adata_sim, sim_doublet_ratio, expected_doublet_rate, stdev_doublet_rate, synthetic_doublet_umi_subsampling,
+    knn_dist_metric, normalize_variance, log_transform, mean_center, use_approx_neighbors,
+    get_doublet_neighbor_parents, n_neighbors, threshold, verbose, copy
+        scanpy's options. eca-doublet runs their defaults; any other value (and ``copy=True``) goes to scanpy.
+    batch_key : str or None
+        obs column: Scrublet runs on each batch separately, as in scanpy.
+    n_prin_comps : int, default 30
+        Principal components of the manifold.
+    random_state : int, default 0
+        Seed of the simulated doublets' parents.
+    num_threads : int or None
+        Threads; None uses every CPU of the affinity mask. Results do not depend on it.
+
+    Returns
+    -------
+    None. Writes ``obs["doublet_score"]`` (float64; NaN for the cells scanpy's filter drops, those with under 3
+    genes), ``obs["predicted_doublet"]`` (bool; False for those cells and for every cell when no threshold is found)
+    and ``uns["scrublet"]`` (``doublet_scores_sim``, ``parameters``, ``threshold`` when found; with ``batch_key``,
+    ``{"batches": {batch: ...}, "batched_by": batch_key}``). Unlike scanpy's, the record has no ``doublet_parents``.
+    """
+    defaults = (
+        adata_sim is None
+        and sim_doublet_ratio == 2.0
+        and expected_doublet_rate == 0.05
+        and stdev_doublet_rate == 0.02
+        and synthetic_doublet_umi_subsampling == 1.0
+        and knn_dist_metric == "euclidean"
+        and normalize_variance
+        and not log_transform
+        and mean_center
+        and not use_approx_neighbors
+        and not get_doublet_neighbor_parents
+        and n_neighbors is None
+        and threshold is None
+        and not copy
+        and isinstance(adata, AnnData)
+        and not adata.isbacked
+    )
+    if not defaults:
+        return _sc.scrublet(
+            adata,
+            adata_sim,
+            batch_key=batch_key,
+            sim_doublet_ratio=sim_doublet_ratio,
+            expected_doublet_rate=expected_doublet_rate,
+            stdev_doublet_rate=stdev_doublet_rate,
+            synthetic_doublet_umi_subsampling=synthetic_doublet_umi_subsampling,
+            knn_dist_metric=knn_dist_metric,
+            normalize_variance=normalize_variance,
+            log_transform=log_transform,
+            mean_center=mean_center,
+            n_prin_comps=n_prin_comps,
+            use_approx_neighbors=use_approx_neighbors,
+            get_doublet_neighbor_parents=get_doublet_neighbor_parents,
+            n_neighbors=n_neighbors,
+            threshold=threshold,
+            verbose=verbose,
+            copy=copy,
+            random_state=random_state,
+        )
+    import eca_doublet
+
+    nt = threads(num_threads)
+
+    def run(x):
+        return eca_doublet.scrublet(x, n_prin_comps=n_prin_comps, seed=random_state, num_threads=nt)
+
+    if batch_key is None:
+        r = run(adata.X)
+        score, called, uns = r["doublet_score"], r["predicted_doublet"], r["uns"]
+    else:
+        if batch_key not in adata.obs.columns:
+            raise ValueError(
+                "`batch_key` must be a column of .obs in the input AnnData object,"
+                f"but {batch_key!r} is not in {adata.obs.keys()!r}."
+            )
+        b = adata.obs[batch_key].to_numpy()
+        batches = np.unique(b)
+        score, called = np.full(adata.n_obs, np.nan), np.zeros(adata.n_obs, bool)
+        uns = {"batches": {}, "batched_by": batch_key}
+        for batch in batches:
+            rows = np.flatnonzero(b == batch)
+            r = run(adata.X[rows])
+            score[rows], called[rows] = r["doublet_score"], r["predicted_doublet"]
+            uns["batches"][batch] = r["uns"]
+    adata.obs["doublet_score"] = score
+    adata.obs["predicted_doublet"] = called
+    adata.uns["scrublet"] = uns
     return None
 
 

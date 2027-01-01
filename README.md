@@ -12,6 +12,7 @@ own C kernels; plotting is scanpy's. Every slot carmel writes is the one scanpy 
 | `tl.umap` | eca-umap layout of that graph |
 | `tl.leiden` | [eca-leiden](https://github.com/chansigit/eca-leiden) (deterministic: same labels for any thread count) |
 | `tl.rank_genes_groups` | [eca-deg](https://github.com/chansigit/eca-deg) Wilcoxon |
+| `pp.scrublet` | [eca-doublet](https://github.com/chansigit/eca-doublet) (scanpy's defaults; exact neighbours. pbmc3k: scanpy's scores bit for bit. 103k cells x 101k genes, 16 CPUs: 3.6 s vs scanpy's 739 s, 99.96% of calls agree) |
 | `read_h5ad`, `read_zarr` | carmel.io: whole or partial reads, chunks decoded in parallel |
 | `pp.filter_cells`, `filter_genes`, `calculate_qc_metrics`, `normalize_total`, `log1p` | carmel's C kernels: multithreaded, scanpy's results bit for bit |
 | `pp.highly_variable_genes` (seurat, cell_ranger, with or without `batch_key`) | carmel's C kernel: multithreaded, float64 sums in a fixed order; scanpy's method and slots, statistics equal to about 1e-7 |
@@ -141,13 +142,15 @@ where numpy calls a correctly rounded `log1pf`: no AVX-512, glibc 2.41).
 
 ## Install
 
-carmel compiles a small C extension (needs a C compiler with OpenMP, Cython and numpy). eca-pca is not on PyPI yet: install its wheel from the
-[release](https://github.com/chansigit/eca-pca/releases) first (manylinux2014 wheels run on glibc 2.17, e.g. Sherlock).
+carmel compiles a small C extension (needs a C compiler with OpenMP, Cython and numpy). The eca engines are on PyPI,
+with manylinux2014 wheels that run on glibc 2.17 (e.g. Sherlock):
 
 ```bash
-pip install <eca_pca-...-manylinux2014_x86_64....whl>
 pip install git+https://github.com/chansigit/carmel
 ```
+
+Tested with eca-doublet 0.1.2, eca-pca 0.1.13, eca-neighbors 0.0.6, eca-umap 0.1.5, eca-leiden 0.3.1, eca-deg 0.1.4, scanpy 1.12.6
+(carmel's HVG follows 1.12.6, which merges batches by gene position), anndata 0.13.5, numpy 2.2.6, pandas 3.1.2.
 
 ## pbmc3k
 

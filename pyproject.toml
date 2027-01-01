@@ -7,7 +7,7 @@ name = "carmel"
 version = "0.0.1"
 description = "A minimal scanpy-like single-cell toolkit on AnnData, built on the eca-* engines"
 requires-python = ">=3.11"
-dependencies = ["scanpy", "eca-pca", "eca-neighbors", "eca-umap", "eca-leiden", "eca-deg"]
+dependencies = ["scanpy>=1.12.6", "eca-pca", "eca-neighbors", "eca-umap", "eca-leiden", "eca-deg", "eca-doublet"]
 
 [tool.setuptools]
 packages = ["carmel"]
