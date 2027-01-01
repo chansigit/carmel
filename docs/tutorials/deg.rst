@@ -2,7 +2,8 @@ Differential Expression Analysis
 =================================
 
 ``carmel.tl`` provides fast differential expression computation (eca-deg)
-and helper functions for multi-cluster analyses.
+and helper functions for multi-cluster analyses. The tests take log-normalised, non-negative expression
+(not scaled data). For marker genes of every cluster against the rest, use :func:`carmel.tl.rank_genes_groups`.
 
 Fast two-group DEG
 ------------------
@@ -15,7 +16,7 @@ Fast two-group DEG
    import scanpy as sc
    from carmel.tl import fast_two_group_deg
 
-   adata = sc.datasets.pbmc3k_processed()
+   adata = sc.datasets.pbmc3k_processed().raw.to_adata()  # log-normalised; X of pbmc3k_processed is scaled
 
    results = fast_two_group_deg(
        adata,
@@ -28,7 +29,7 @@ Fast two-group DEG
 The result DataFrame contains:
 
 - ``gene``: gene name
-- ``log2FC``: log2 fold change (group1 vs group2)
+- ``log2FC``: log2 fold change of group 1 over group 2 (scanpy's: log2 of the ratio of the expm1 means)
 - ``pct.1``, ``pct.2``: detection rates in each group
 - ``pval``, ``padj``: raw and FDR-adjusted p-values
 
@@ -36,7 +37,8 @@ Within-cluster DEG
 ------------------
 
 :func:`~carmel.tl.deg.compute_nested_deg_df` computes DEGs between two
-conditions within each cluster, using Scanpy's rank_genes_groups:
+conditions within each cluster: with ``method='wilcoxon'`` by :func:`carmel.tl.rank_genes_groups` (eca-deg),
+with other methods by scanpy's ``rank_genes_groups``:
 
 .. code-block:: python
 

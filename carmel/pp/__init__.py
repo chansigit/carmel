@@ -767,9 +767,7 @@ def scrublet(
     ----------
     adata : AnnData
         Raw counts in X (cells x genes; CSR, CSC or dense).
-    adata_sim, sim_doublet_ratio, expected_doublet_rate, stdev_doublet_rate, synthetic_doublet_umi_subsampling,
-    knn_dist_metric, normalize_variance, log_transform, mean_center, use_approx_neighbors,
-    get_doublet_neighbor_parents, n_neighbors, threshold, verbose, copy
+    adata_sim, sim_doublet_ratio, expected_doublet_rate, stdev_doublet_rate, synthetic_doublet_umi_subsampling, knn_dist_metric, normalize_variance, log_transform, mean_center, use_approx_neighbors, get_doublet_neighbor_parents, n_neighbors, threshold, verbose, copy
         scanpy's options. eca-doublet runs their defaults; any other value (and ``copy=True``) goes to scanpy.
     batch_key : str or None
         obs column: Scrublet runs on each batch separately, as in scanpy.

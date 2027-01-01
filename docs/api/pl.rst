@@ -1,6 +1,9 @@
 Plotting (``carmel.pl``)
 =========================
 
+``carmel.pl`` is scanpy's ``sc.pl`` (see `scanpy's API <https://scanpy.readthedocs.io/en/stable/api/plotting.html>`_)
+plus the plots below.
+
 Embedding
 ---------
 

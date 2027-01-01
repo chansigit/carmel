@@ -15,7 +15,7 @@ These plots consume DataFrames produced by the DEG computation functions in
    import scanpy as sc
    from carmel.tl import fast_two_group_deg
 
-   adata = sc.datasets.pbmc3k_processed()
+   adata = sc.datasets.pbmc3k_processed().raw.to_adata()  # log-normalised; X of pbmc3k_processed is scaled
 
    # Compare B cells vs T cells
    deg_results = fast_two_group_deg(

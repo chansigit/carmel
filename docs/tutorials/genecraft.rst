@@ -16,7 +16,7 @@ in your dataset fall into artifact categories:
    import scanpy as sc
    from carmel.pp import get_background_gene_dict
 
-   adata = sc.datasets.pbmc3k_processed()
+   adata = sc.datasets.pbmc3k_processed().raw.to_adata()  # all 13,714 genes, log-normalised
 
    bg = get_background_gene_dict(adata)
    for category, genes in bg.items():
@@ -34,10 +34,11 @@ driving PCA/clustering by setting ``highly_variable = False``:
 
 .. code-block:: python
 
+   import carmel as cm
    from carmel.pp import filter_human_sc_genes
 
-   # Requires sc.pp.highly_variable_genes to have been run
-   sc.pp.highly_variable_genes(adata)
+   # Requires highly_variable_genes to have been run
+   cm.pp.highly_variable_genes(adata)
    print(f"HVGs before: {adata.var['highly_variable'].sum()}")
 
    adata = filter_human_sc_genes(

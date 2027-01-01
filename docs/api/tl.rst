@@ -1,6 +1,18 @@
 Tools (``carmel.tl``)
 ======================
 
+Embedding and clustering
+------------------------
+
+.. autofunction:: carmel.tl.umap
+.. autofunction:: carmel.tl.leiden
+.. autofunction:: carmel.tl.gpuleiden
+
+Marker genes
+------------
+
+.. autofunction:: carmel.tl.rank_genes_groups
+
 Differential Expression
 -----------------------
 
