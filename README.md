@@ -182,7 +182,7 @@ Nebulosa replaces points, which hide each other, with a weighted kernel density 
 | `pp.stratified_split` | two-stage stratified train / val / test split |
 | `pp.prepare_hvg_sample`, `pp.compute_hvg` | stratified subsample; HVGs of those cells of an h5ad (read by `read_h5ad`, selected by carmel's HVG) |
 
-Deprecated: `tl.gpuleiden` calls `tl.leiden` (eca-leiden). `carmel.ml` (h5ad I/O, dataset builder, torch datasets,
+sjanpy's `tl.gpuleiden` is gone: use `tl.leiden(device="gpu")` (eca-leiden). `carmel.ml` (h5ad I/O, dataset builder, torch datasets,
 scIB / scGraph metrics) is kept for existing pipelines but no longer developed; `import carmel.ml` needs
 `pip install "carmel[ml] @ git+https://github.com/chansigit/carmel"`.
 

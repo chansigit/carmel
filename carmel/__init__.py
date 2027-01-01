@@ -19,8 +19,8 @@ writes, so sc.pl / sc.get read it unchanged.
 From sjanpy (carmel's predecessor; its history is in this repository):
     pl     embeddings, stacked bars, Nebulosa densities, dot plots, volcano plots
     pp     gene filters (genecraft), stratified_split, prepare_hvg_sample / compute_hvg (on carmel's HVG)
-    tl     fast_two_group_deg / compute_nested_deg_df (eca-deg), PearsonResidualsScaler;
-           gpuleiden is deprecated (calls tl.leiden)
+    tl     fast_two_group_deg / compute_nested_deg_df (eca-deg), PearsonResidualsScaler
+           (sjanpy's gpuleiden is gone: tl.leiden(device="gpu"))
     ml     deprecated; not imported by default (import carmel.ml)
 """
 

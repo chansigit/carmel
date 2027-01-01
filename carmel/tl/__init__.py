@@ -230,5 +230,4 @@ from .deg import (  # noqa: E402
     fast_two_group_deg,
     generate_highlight_dict,
 )
-from .gpuleiden import gpuleiden  # noqa: E402
 from .pres import PearsonResidualsScaler  # noqa: E402
