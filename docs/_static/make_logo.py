@@ -1,6 +1,7 @@
 """carmel's seal-style logo: a Monterey cypress above Carmel Beach, ringed by the package's name.
-Everything is drawn here (no source images); lettering is League Gothic (SIL OFL) turned into outlines:
-https://github.com/google/fonts/raw/main/ofl/leaguegothic/LeagueGothic%5Bwdth%5D.ttf saved as LeagueGothic.ttf here.
+Everything is drawn here (no source images); lettering is Cinzel Bold (SIL OFL) turned into outlines. Cinzel-Bold.ttf here is
+https://github.com/google/fonts/raw/main/ofl/cinzel/Cinzel%5Bwght%5D.ttf cut to wght=700:
+fonttools varLib.instancer 'Cinzel[wght].ttf' wght=700 -o Cinzel-Bold.ttf
 Run: python make_logo.py [font.ttf]   (writes logo.svg; pip install resvg-py to also write logo.png)"""
 
 import math
@@ -15,7 +16,7 @@ from fontTools.ttLib import TTFont
 FONT = (
     sys.argv[1]
     if len(sys.argv) > 1
-    else str(Path(__file__).with_name("LeagueGothic.ttf"))
+    else str(Path(__file__).with_name("Cinzel-Bold.ttf"))
 )
 TOP = "C-ACCELERATED RNA MATRIX ENGINE AND LIBRARY"
 BOTTOM = "EST. 2026"
