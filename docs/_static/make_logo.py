@@ -1,5 +1,6 @@
 """carmel's seal-style logo: a Monterey cypress above Carmel Beach, ringed by the package's name.
-Everything is drawn here (no source images); lettering is DejaVu Sans Condensed Bold turned into outlines.
+Everything is drawn here (no source images); lettering is League Gothic (SIL OFL) turned into outlines:
+https://github.com/google/fonts/raw/main/ofl/leaguegothic/LeagueGothic%5Bwdth%5D.ttf saved as LeagueGothic.ttf here.
 Run: python make_logo.py [font.ttf]   (writes logo.svg; pip install resvg-py to also write logo.png)"""
 
 import math
@@ -14,7 +15,7 @@ from fontTools.ttLib import TTFont
 FONT = (
     sys.argv[1]
     if len(sys.argv) > 1
-    else "/share/software/user/open/x11/7.7/share/fonts/X11/dejavu/DejaVuSansCondensed-Bold.ttf"
+    else str(Path(__file__).with_name("LeagueGothic.ttf"))
 )
 TOP = "C-ACCELERATED RNA MATRIX ENGINE AND LIBRARY"
 BOTTOM = "EST. 2026"
@@ -44,14 +45,14 @@ def glyph(ch, a, b, c, d, e, f):
 
 def arc_text(text, r_base, cap_px, span_deg, centre_deg, outward):
     """Glyphs upright along a circle; outward=True reads clockwise over the top, False reads left to right along the bottom."""
-    k = cap_px / cap
     adv = [gs[cmap[ord(ch)]].width for ch in text]
-    track = 0.12 * upm
+    track = 0.08 * upm
     total = sum(adv) + track * (len(text) - 1)
-    sx = (math.radians(span_deg) * r_base) / (
-        total * k
-    )  # horizontal squeeze to fill the span
-    sx = min(sx, 1.0)
+    k_fit = (
+        math.radians(span_deg) * r_base / total
+    )  # scale at which the text fills the span
+    k = min(cap_px / cap, k_fit)  # cap_px: the tallest the band allows
+    sx = min(1.0, k_fit / k)  # wide faces get squeezed, narrow ones grow taller
     width = total * k * sx
     theta = math.radians(centre_deg) - (
         width / r_base / 2 if outward else -width / r_base / 2
@@ -292,7 +293,7 @@ add(
 )
 add(rope(R_OUT, 14))
 add(rope(R_IN, 14))
-add(arc_text(TOP, 366, 66, 290, -90, True))
+add(arc_text(TOP, 362, 80, 290, -90, True))
 add(arc_text(BOTTOM, 410, 24, 40, 90, False))
 add("</svg>")
 
