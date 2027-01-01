@@ -141,4 +141,16 @@ if __name__ == "__main__":
     io._SMALL, io._TASK = 0, 1 << 12  # small test arrays through the fast path and the thread pool too
     zarr_layouts()
     h5_layouts()
-    main(sys.argv[1:] or ["tutorials/pbmc3k_carmel.h5ad"])
+    if len(sys.argv) > 1:
+        main(sys.argv[1:])
+    else:
+        import tempfile
+
+        # a file written by this anndata / pandas (pandas 3 writes string indexes as nullable-string-array)
+        tmp = tempfile.mkdtemp()
+        x = sp.random(600, 400, 0.1, format="csr", dtype=np.float32, random_state=0)
+        new = ad.AnnData(x, obs=pd.DataFrame({"g": list("ab") * 300}, index=[f"c{i}" for i in range(600)]),
+                         var=pd.DataFrame(index=[f"g{i}" for i in range(400)]))
+        new.write_h5ad(f"{tmp}/new.h5ad")
+        new.write_zarr(f"{tmp}/new.zarr")
+        main(["tutorials/pbmc3k_carmel.h5ad", f"{tmp}/new.h5ad", f"{tmp}/new.zarr"])

@@ -212,7 +212,7 @@ def _read(root, r, obs, var, elems, meta):
     want = _want(elems, root)
 
     def names(g):
-        return lambda: r.array(g[g.attrs["_index"]], None)
+        return lambda: r.elem(g[g.attrs["_index"]], None, None)
 
     so = _Sel(_n(root["obs"]), obs, names(root["obs"]))
     sv = _Sel(_n(root["var"]), var, names(root["var"]))
@@ -255,7 +255,8 @@ def _read(root, r, obs, var, elems, meta):
 
 
 def _n(df_group):
-    return df_group[df_group.attrs["_index"]].shape[0]
+    e = df_group[df_group.attrs["_index"]]
+    return (e if hasattr(e, "shape") else e["values"]).shape[0]  # a group: nullable-string-array (pandas 3)
 
 
 def _has(root, slot):
@@ -338,7 +339,7 @@ class _Reader:
         idx_key = g.attrs["_index"]
         df = pd.DataFrame(
             dict(zip(cols, self.cols.map(lambda k: self.elem(g[k], rows, None), cols))),
-            index=self.array(g[idx_key], rows),
+            index=self.elem(g[idx_key], rows, None),
             columns=cols or None,
         )
         if idx_key != "_index":
