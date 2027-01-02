@@ -215,7 +215,7 @@ pip install carmel
 Elsewhere pip builds carmel's small C extension from source (needs a C compiler with OpenMP); eca-doublet ships
 cp312 wheels only.
 
-Tested with eca-doublet 0.1.2, eca-pca 0.1.13, eca-neighbors 0.0.7, eca-umap 0.1.5, eca-leiden 0.3.1, eca-deg 0.1.4, scanpy 1.12.6
+Tested with eca-doublet 0.1.2, eca-pca 0.1.13, eca-neighbors 0.0.7, eca-umap 0.1.5, eca-leiden 0.4.0, eca-deg 0.1.4, scanpy 1.12.6
 (carmel's HVG follows 1.12.6, which merges batches by gene position), anndata 0.13.5, numpy 2.2.6, pandas 3.1.2.
 
 ## pbmc3k

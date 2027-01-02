@@ -115,6 +115,9 @@ def leiden(
     scanpy's ``tl.leiden(flavor="igraph")`` and igraph's ``community_leiden(objective_function="modularity")``.
     The quality matches igraph's; the labels are not igraph's, because the random choices differ.
 
+    Needs eca-leiden 0.4.0 or newer. With it a small, tight group of cells inside a large cluster is split off as
+    igraph does (eca-leiden 0.3.x could leave it there), so the labels differ from those of carmel 0.1.2 and before.
+
     Parameters
     ----------
     adata : AnnData
@@ -124,7 +127,8 @@ def leiden(
     key_added : str, default "leiden"
         Column of ``adata.obs`` to write.
     seed : int, default 0
-        Random seed.
+        Random seed. The random numbers come from the seed and the resolution: the same seed and resolution give
+        the same labels, and one seed draws anew at every resolution of a sweep.
     neighbors_key : str or None
         The ``key_added`` given to ``pp.neighbors``; None reads ``uns["neighbors"]``.
     num_threads : int or None
